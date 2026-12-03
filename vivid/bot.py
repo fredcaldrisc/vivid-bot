@@ -30,6 +30,7 @@ from .payments import Paystack
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
 from .sms import ArkeselSMS
 from .speech import Transcriber
+from .stickynote import render_sticky_note, when_text
 from .whatsapp import WhatsApp
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,9 @@ DELETE_WORDS = {"delete my data", "delete my account", "delete me"}
 DONE_WORDS = {"done", "✅", "ok done", "finished", "mawie", "mayɛ"}
 CANCEL_RE = re.compile(r"^(?:cancel|delete|remove)\s*#?\s*(\d+)$", re.IGNORECASE)
 DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
+NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
+NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
+DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
 
 
 def fmt_time(dt: datetime) -> str:
@@ -194,6 +198,19 @@ class VividBot:
         if command in LIST_WORDS:
             self._send_list(phone)
             return
+        if command in NOTES_WORDS:
+            self._send_notes_list(phone)
+            return
+        if match := NOTE_RE.match(command):
+            note = self.db.get_note(phone, int(match.group(1)))
+            if note:
+                self._send_note(phone, note)
+            else:
+                self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
+            return
+        if match := DELETE_NOTE_RE.match(command):
+            self._delete_note(phone, int(match.group(1)))
+            return
         if match := CANCEL_RE.match(command):
             ok = self.db.cancel_reminder(phone, int(match.group(1)))
             self.say(phone, "🗑️ Reminder cancelled." if ok else "I couldn't find that upcoming reminder. Reply *list* to see them.")
@@ -266,6 +283,76 @@ class VividBot:
             self.say(phone, "I couldn't find that reminder. Reply *list* to see yours.")
 
     # Step 1: casual message (What + When + Who)
+    # Sticky notes: anything worth keeping that isn't a reminder request. A note that mentions a
+    # future date/time also becomes a reminder automatically, and the note shows when.
+    def _save_note(self, phone: str, text: str, result) -> None:
+        title = (result.title or result.task or "Note").strip()[:80]
+        reminder_id = due = None
+        candidate = self._to_utc(result.due_local)
+        if candidate and candidate > utcnow() + timedelta(seconds=30):
+            due = candidate
+            task = result.task or title
+            try:
+                reminder_text = self.ai.rewrite(text, task)
+            except AIError:
+                log.exception("rewrite failed for note; using the title")
+                reminder_text = f"Time for: {title}."
+            reminder_id = self.db.add_reminder(
+                phone=phone, task=task, who=result.who or None, casual_text=text, vivid_kind="text",
+                vivid_text=text, reminder_text=reminder_text, due_at=iso(due),
+            )
+        note_id = self.db.add_note(phone, title, text, reminder_id)
+        caption = f"📌 Saved as sticky note #{note_id}."
+        if due:
+            caption += f"\n🔔 I'll remind you on {fmt_time(due.astimezone(self.tz))} (reminder #{reminder_id})."
+        caption += "\nReply *notes* to see all your notes."
+        self._send_note(phone, self.db.get_note(phone, note_id), caption)
+
+    def _send_note(self, phone: str, note: dict, caption: str = "") -> None:
+        """Sends a note as a sticky-note picture; falls back to a text card if the picture fails."""
+        reminder = self.db.get_reminder(note["reminder_id"]) if note.get("reminder_id") else None
+        reminder_at = None
+        if reminder and reminder["status"] != "cancelled":
+            reminder_at = parse_iso(reminder["due_at"]).astimezone(self.tz)
+        saved_at = parse_iso(note["created_at"]).astimezone(self.tz)
+        try:
+            png = render_sticky_note(note["title"], note["body"], saved_at, reminder_at, note["id"])
+            media_id = self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}.png")
+            self.wa.send_image(phone, media_id, caption)
+        except Exception:
+            log.exception("Could not send sticky-note picture %s; sending text instead", note["id"])
+            lines = [f"📌 *{note['title']}*", note["body"], "", f"🗓 Saved {when_text(saved_at)}"]
+            if reminder_at:
+                lines.append(f"🔔 Reminder {when_text(reminder_at)}")
+            self.say(phone, "\n".join(lines) + (f"\n\n{caption}" if caption else ""))
+
+    def _send_notes_list(self, phone: str) -> None:
+        notes = self.db.list_notes(phone)
+        if not notes:
+            self.say(phone, "You have no sticky notes yet. Just send me anything you want to keep, e.g. "
+                            "*Board meeting Friday 10am at head office, bring the Q4 budget*.")
+            return
+        total = self.db.count_notes(phone)
+        lines = [f"📌 *Your sticky notes* ({total})"]
+        for n in notes:
+            saved = parse_iso(n["created_at"]).astimezone(self.tz)
+            bell = " 🔔" if n.get("reminder_id") else ""
+            lines.append(f"#{n['id']} · {n['title']} · {saved:%d %b}{bell}")
+        if total > len(notes):
+            lines.append(f"…and {total - len(notes)} older")
+        lines.append("\nReply *note <number>* to open one, or *delete note <number>* to remove it.")
+        self.say(phone, "\n".join(lines))
+
+    def _delete_note(self, phone: str, note_id: int) -> None:
+        note = self.db.delete_note(phone, note_id)
+        if not note:
+            self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
+            return
+        extra = ""
+        if note.get("reminder_id") and self.db.cancel_reminder(phone, note["reminder_id"]):
+            extra = f" Its reminder #{note['reminder_id']} was cancelled too."
+        self.say(phone, f"🗑️ Sticky note #{note_id} deleted.{extra}")
+
     def _receive_casual(self, phone: str, msg: dict) -> None:
         if msg["type"] == "audio":
             audio_text = self._transcribe(msg)
@@ -284,8 +371,12 @@ class VividBot:
             self.say(phone, "Sorry, I'm having trouble right now. Please try again in a minute. 🙏")
             return
 
-        if not result.is_reminder:
-            self.say(phone, "Tell me what to remind you about and when, e.g. *Remind me to call driver Kwame on Friday 1pm*. Reply *help* for more.")
+        if result.intent == "note":
+            self._save_note(phone, text, result)
+            return
+        if result.intent != "reminder":
+            self.say(phone, "Tell me what to remind you about and when, e.g. *Remind me to call driver Kwame on Friday 1pm*, "
+                            "or just send me something to keep as a 📌 sticky note. Reply *help* for more.")
             return
 
         draft = {
@@ -673,9 +764,12 @@ class VividBot:
             "   _Remind me to call driver Kwame on Friday 1pm_\n"
             "2️⃣ I'll ask for the *vivid description* with all the details.\n"
             "3️⃣ At that time I send it to you on WhatsApp, and keep nudging you until you tap *✅ Done*.\n"
-            + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n\n"
-               if self.premium_enabled else "\n")
-            + "Commands: *list* (Upcoming / Done / Missed) · *done* · *cancel 3* · *status* · "
+            + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n"
+               if self.premium_enabled else "")
+            + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
+              "sticky note. If it mentions a date or time, I set the reminder for you too.\n\n"
+            + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *delete note 3* · *done* · "
+              "*cancel 3* · *status* · "
             + ("*premium* · " if self.premium_enabled else "")
             + "*delete my data*",
         )

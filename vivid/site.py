@@ -42,6 +42,7 @@ FEATURES = [
     ("🎙️ Text or voice notes", "Type your reminder, or record a voice note. VIVID plays your own voice back to you."),
     ("✨ Vivid descriptions", "Add the details that matter (who, where, why) so the reminder tells you exactly what to do."),
     ("👉 Nudges until Done", "VIVID keeps nudging you on WhatsApp until you tap Done, so nothing slips."),
+    ("📌 Sticky notes", "Send anything you want to keep and VIVID saves it as a sticky note with the date and time. If it mentions a time, the reminder is set for you."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
 SMS_FEATURE = ("📶 SMS backup (Premium)", "If WhatsApp can't reach your phone, VIVID texts you the reminder, up to 3 times.")

@@ -45,6 +45,15 @@ CREATE TABLE IF NOT EXISTS processed_messages (
     id TEXT PRIMARY KEY,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    reminder_id INTEGER,                 -- set when the note mentioned a date/time
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_phone ON notes(phone, id);
 CREATE TABLE IF NOT EXISTS payments (
     reference TEXT PRIMARY KEY,
     phone TEXT NOT NULL,
@@ -317,8 +326,37 @@ class Database:
                 "DELETE FROM message_map WHERE reminder_id IN (SELECT id FROM reminders WHERE phone = ?)", (phone,)
             )
             self._conn.execute("DELETE FROM reminders WHERE phone = ?", (phone,))
+            self._conn.execute("DELETE FROM notes WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
             return paths
+
+    # ---- sticky notes ----
+    def add_note(self, phone: str, title: str, body: str, reminder_id: int | None = None) -> int:
+        cur = self._exec(
+            "INSERT INTO notes (phone, title, body, reminder_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (phone, title, body, reminder_id, iso(utcnow())),
+        )
+        return cur.lastrowid
+
+    def get_note(self, phone: str, note_id: int) -> dict | None:
+        row = self._exec("SELECT * FROM notes WHERE id = ? AND phone = ?", (note_id, phone)).fetchone()
+        return dict(row) if row else None
+
+    def list_notes(self, phone: str, limit: int = 15) -> list[dict]:
+        rows = self._exec(
+            "SELECT * FROM notes WHERE phone = ? ORDER BY id DESC LIMIT ?", (phone, limit)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_notes(self, phone: str) -> int:
+        return self._exec("SELECT COUNT(*) FROM notes WHERE phone = ?", (phone,)).fetchone()[0]
+
+    def delete_note(self, phone: str, note_id: int) -> dict | None:
+        """Deletes a note; returns it (so a linked reminder can be cancelled), or None if not found."""
+        note = self.get_note(phone, note_id)
+        if note:
+            self._exec("DELETE FROM notes WHERE id = ? AND phone = ?", (note_id, phone))
+        return note
 
     # ---- payments ----
     def add_payment(self, reference: str, phone: str, plan: str = "standard") -> None:

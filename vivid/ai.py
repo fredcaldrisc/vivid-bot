@@ -1,8 +1,9 @@
-"""Claude does the language work: reading casual reminders (English or Twi)
-and rewriting the vivid description into a reporting-style reminder."""
+"""Claude does the language work: telling reminders from sticky notes (English or Twi),
+reading times, and rewriting descriptions into reporting-style reminders."""
 
 import logging
 from datetime import datetime
+from typing import Literal
 
 import anthropic
 from pydantic import BaseModel, Field
@@ -13,8 +14,15 @@ UNDERSTAND_SYSTEM = """You are the language engine of VIVID, a WhatsApp reminder
 Users write in English, Twi (Akan), or a mix of both, often casually and with typos.
 
 Read the user's message and extract:
-- is_reminder: true if the message asks to be reminded of something, or only states a time
-  (the user may be answering "what time?"). false for greetings, questions, or anything else.
+- intent: one of
+  "reminder": the user asks to be reminded or alerted ("remind me to…", "alert me at…", "kae me…"),
+              or only states a time (they may be answering "what time?").
+  "note":     the user is writing something down to keep: meeting points, a list, an idea, a phone
+              number, an address, details of an upcoming event ("Board meeting Friday 10am at head
+              office"). A note may mention a date or time without asking to be reminded.
+  "chat":     greetings, thanks, questions about VIVID, or anything that is neither of the above.
+- title: a short title for the message, 2 to 6 words, in the user's language (e.g. "Board meeting",
+  "Call driver Kwame", "Shopping list"). Never empty.
 - task: the action to be reminded of, short, in the user's language, without the time, keeping
   who it involves (e.g. "call mom", "call driver Kwame", "frɛ maame"). Empty string if none.
 - who: the person the task involves other than the user, with any role they were given
@@ -23,7 +31,8 @@ Read the user's message and extract:
   time, resolved against the current local time you are given. If only a time is given and it has
   already passed today, use tomorrow. Understand Twi time expressions (e.g. "anɔpa" morning,
   "awia" afternoon, "anwummerɛ" evening, "anadwo" night, "ɔkyena" tomorrow, "nnɛ" today,
-  "nnɔnsia" six o'clock). Empty string if no time can be determined.
+  "nnɔnsia" six o'clock). For a note, the date and time of the event it mentions (e.g. the
+  meeting time), if it is in the future. Empty string if no time can be determined.
 - language: "tw" if the user mainly wrote Twi, otherwise "en"."""
 
 REWRITE_SYSTEM = """You are VIVID, a WhatsApp reminder assistant. A user has saved a detailed ("vivid")
@@ -43,11 +52,16 @@ Examples:
 
 
 class Understanding(BaseModel):
-    is_reminder: bool
+    intent: Literal["reminder", "note", "chat"]
+    title: str = Field(description="Short title, 2 to 6 words")
     task: str = Field(description="Action to be reminded of, without the time")
     who: str = Field(description="Other person involved, e.g. 'driver Kwame', or empty")
     due_local: str = Field(description='"YYYY-MM-DDTHH:MM" local time, or empty string')
     language: str = Field(description='"en" or "tw"')
+
+    @property
+    def is_reminder(self) -> bool:
+        return self.intent == "reminder"
 
 
 class Rewrite(BaseModel):

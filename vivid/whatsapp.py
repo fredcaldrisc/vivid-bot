@@ -39,6 +39,12 @@ class WhatsApp:
     def send_audio(self, to: str, media_id: str) -> str | None:
         return self._send({"to": to, "type": "audio", "audio": {"id": media_id}})
 
+    def send_image(self, to: str, media_id: str, caption: str = "") -> str | None:
+        image = {"id": media_id}
+        if caption:
+            image["caption"] = caption[:1024]
+        return self._send({"to": to, "type": "image", "image": image})
+
     def send_buttons(self, to: str, text: str, buttons: list[tuple[str, str]]) -> str | None:
         """Up to 3 reply buttons as (id, title); titles max 20 characters."""
         return self._send(

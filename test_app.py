@@ -45,11 +45,18 @@ class FakeWhatsApp:
         return b"OggS-fake-voice", "audio/ogg; codecs=opus"
 
     def upload_media(self, content, mime, filename="voice.ogg"):
+        if mime == "image/png":
+            assert content[:8] == b"\x89PNG\r\n\x1a\n"
+            self.images_uploaded = getattr(self, "images_uploaded", 0) + 1
+            return "uploaded-image-1"
         assert content == b"OggS-fake-voice"
         return "uploaded-media-1"
 
+    def send_image(self, to, media_id, caption=""):
+        return self._record("image", to, caption, media_id)
+
     def last_text(self):
-        return [m for m in self.sent if m[0] in ("text", "buttons")][-1][2]
+        return [m for m in self.sent if m[0] in ("text", "buttons", "image")][-1][2]
 
 
 class FakeSMS:
@@ -68,13 +75,19 @@ class FakeAI:
 
     def understand(self, text, now_local):
         due = (now_local + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+        if text.lower().startswith("note:"):
+            dated = "friday" in text.lower()
+            return Understanding(intent="note", title="Board meeting" if dated else "Truck plates", task="",
+                                 who="", due_local=due if dated else "", language="en")
         if "kwame" in text.lower():
-            return Understanding(is_reminder=True, task="call driver Kwame", who="driver Kwame", due_local=due, language="en")
+            return Understanding(intent="reminder", title="Call driver Kwame", task="call driver Kwame",
+                                 who="driver Kwame", due_local=due, language="en")
         if "remind" in text.lower():
-            return Understanding(is_reminder=True, task="call mom", who="mom", due_local=due, language="en")
+            return Understanding(intent="reminder", title="Call mom", task="call mom", who="mom",
+                                 due_local=due, language="en")
         if "pm" in text.lower():
-            return Understanding(is_reminder=True, task="", who="", due_local=due, language="en")
-        return Understanding(is_reminder=False, task="", who="", due_local="", language="en")
+            return Understanding(intent="reminder", title="Reminder", task="", who="", due_local=due, language="en")
+        return Understanding(intent="chat", title="Chat", task="", who="", due_local="", language="en")
 
     def rewrite(self, vivid, task):
         if "Kwame" in vivid:
@@ -619,3 +632,79 @@ def test_launch_mode_website_lists_premium_without_selling_it(tmp_path, monkeypa
     home = client.get("/").get_data(as_text=True)
     for page in (pricing, home):
         assert "coming soon" not in page.lower()
+
+
+def test_plain_note_is_saved_as_sticky_note_picture(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22 and GT-998-21"))
+    kind, _, caption, media = wa.sent[-1]
+    assert kind == "image" and media == "uploaded-image-1"
+    assert "Saved as sticky note #1" in caption and "remind" not in caption.lower()
+    note = bot.db.get_note(PHONE, 1)
+    assert note["title"] == "Truck plates" and "GR-1234-22" in note["body"] and note["reminder_id"] is None
+    assert bot.db.pending_reminders(PHONE) == []
+
+
+def test_note_with_date_auto_creates_reminder(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: board meeting friday 10am at head office, bring the Q4 budget"))
+    caption = wa.sent[-1][2]
+    assert "sticky note #1" in caption and "I'll remind you on" in caption
+    [reminder] = bot.db.pending_reminders(PHONE)
+    assert bot.db.get_note(PHONE, 1)["reminder_id"] == reminder["id"]
+    assert reminder["vivid_kind"] == "text" and "head office" in reminder["vivid_text"]
+    make_due(bot)
+    bot.tick()
+    assert wa.last_text().startswith("⏰")             # fires like any other reminder
+
+
+def test_notes_commands_list_open_delete(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    webhook(client, text_msg("note: board meeting friday 10am"))
+    webhook(client, text_msg("notes"))
+    listing = wa.last_text()
+    assert "Your sticky notes* (2)" in listing and "#1 · Truck plates" in listing and "#2 · Board meeting" in listing
+    assert "🔔" in listing
+    images_before = wa.images_uploaded
+    webhook(client, text_msg("note 1"))
+    assert wa.sent[-1][0] == "image" and wa.images_uploaded == images_before + 1
+    webhook(client, text_msg("note 99"))
+    assert "couldn't find that note" in wa.last_text()
+    webhook(client, text_msg("delete note 2"))
+    assert "Sticky note #2 deleted" in wa.last_text() and "reminder" in wa.last_text()
+    assert bot.db.pending_reminders(PHONE) == []       # its reminder was cancelled
+    assert bot.db.get_note(PHONE, 2) is None
+
+
+def test_note_falls_back_to_text_when_picture_fails(env, monkeypatch):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+
+    def broken(*a, **k):
+        raise RuntimeError("upload failed")
+
+    monkeypatch.setattr(wa, "upload_media", broken)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    text = wa.last_text()
+    assert "📌 *Truck plates*" in text and "GR-1234-22" in text and "Saved" in text
+
+
+def test_delete_my_data_also_removes_notes(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    webhook(client, text_msg("delete my data"))
+    webhook(client, text_msg("DELETE ALL"))
+    assert bot.db.count_notes(PHONE) == 0
+
+
+def test_sticky_note_picture_renders_twi_and_reminder():
+    from datetime import datetime
+    from vivid.stickynote import render_sticky_note
+    png = render_sticky_note("Frɛ Maame", "Kae me sɛ mɛfrɛ maame ɔkyena. " * 30,
+                             datetime(2026, 12, 3, 9, 52), datetime(2026, 12, 5, 10, 0), 7)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 10_000

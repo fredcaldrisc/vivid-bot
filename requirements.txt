@@ -5,4 +5,5 @@ python-dotenv==1.2.3
 pydantic==2.13.5
 anthropic==2.4.0
 tzdata==2026.6
+pillow==13.0.0
 pytest==9.2.0
