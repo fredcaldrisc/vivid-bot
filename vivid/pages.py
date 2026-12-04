@@ -7,10 +7,16 @@ from html import escape
 from . import BOT_NAME, PRODUCT_NAME
 
 UPDATED = "7 November 2026"
+DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
+
+
+def contact_email() -> str:
+    """Company email shown on the site. CONTACT_EMAIL on Render overrides it (e.g. after buying the domain)."""
+    return os.environ.get("CONTACT_EMAIL", "").strip() or DEFAULT_CONTACT_EMAIL
 
 
 def _contact_line() -> str:
-    email = os.environ.get("CONTACT_EMAIL", "").strip()
+    email = contact_email()
     whatsapp = f"send a WhatsApp message to {BOT_NAME}"
     if email:
         return f'{whatsapp}, or email <a href="mailto:{escape(email)}">{escape(email)}</a>'
@@ -103,6 +109,7 @@ def layout(title: str, main: str, hero: str = "") -> str:
 <footer><div class="wrap">
   <a href="/">Home</a><a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a>
   <a href="/privacy">Privacy policy</a><a href="/terms">Terms of service</a><a href="/data-deletion">Delete your data</a>
+  <div>Contact: <a href="mailto:{escape(contact_email())}">{escape(contact_email())}</a></div>
   <div>© {UPDATED[-4:]} {PRODUCT_NAME}</div>
 </div></footer>
 </body></html>"""

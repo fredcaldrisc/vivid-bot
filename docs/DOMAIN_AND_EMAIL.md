@@ -29,7 +29,7 @@ Avoid plain **vivid.com**. It is an established premium name, and buying it woul
 
 My pick: start with **Zoho Free** and one address, **hello@vividreminders.com**. Add aliases such as support@ and privacy@ that all land in the same inbox. Move to Google Workspace only when you hire people.
 
-When it works, add `CONTACT_EMAIL=hello@vividreminders.com` on Render (Environment). The privacy, terms and data-deletion pages will then show it. Meta also likes to see a company email.
+Until then the site shows vividreminders@gmail.com. When the new mailbox works, add `CONTACT_EMAIL=hello@vividreminders.com` on Render (Environment) and the website will show it instead. Meta also likes to see a company email.
 
 ## 3. Pointing the domain at VIVID on Render (free)
 

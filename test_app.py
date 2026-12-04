@@ -708,3 +708,13 @@ def test_sticky_note_picture_renders_twi_and_reminder():
     png = render_sticky_note("Frɛ Maame", "Kae me sɛ mɛfrɛ maame ɔkyena. " * 30,
                              datetime(2026, 12, 3, 9, 52), datetime(2026, 12, 5, 10, 0), 7)
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 10_000
+
+
+def test_contact_email_shown_on_site_and_overridable(env, monkeypatch):
+    client, _, _ = env
+    monkeypatch.delenv("CONTACT_EMAIL", raising=False)
+    for path in ("/", "/pricing", "/privacy", "/terms", "/data-deletion"):
+        assert 'mailto:vividreminders@gmail.com' in client.get(path).get_data(as_text=True)
+    monkeypatch.setenv("CONTACT_EMAIL", "hello@vividreminders.com")
+    page = client.get("/privacy").get_data(as_text=True)
+    assert "hello@vividreminders.com" in page and "vividreminders@gmail.com" not in page
