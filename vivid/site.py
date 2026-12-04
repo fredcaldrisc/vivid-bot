@@ -5,9 +5,12 @@ The "Message VIVID on WhatsApp" button opens a chat with the number in WHATSAPP_
 VIVID moves to its Ghanaian number; nothing else needs editing.
 """
 
+import io
 import os
 from html import escape
 from urllib.parse import quote
+
+import segno
 
 from . import BOT_NAME, PRODUCT_NAME
 from .pages import layout
@@ -25,6 +28,27 @@ def whatsapp_link(text: str = "Hi VIVID") -> str:
     return f"https://wa.me/{whatsapp_number()}?text={quote(text)}"
 
 
+def whatsapp_qr(kind: str = "svg") -> bytes:
+    """QR code that opens a WhatsApp chat with VIVID (same link as the buttons).
+    kind="svg" for the website, "png" for printing on flyers and posters."""
+    qr = segno.make(whatsapp_link(), error="m")
+    out = io.BytesIO()
+    if kind == "png":
+        qr.save(out, kind="png", scale=20, border=4, dark="#000", light="#fff")
+    else:
+        qr.save(out, kind="svg", scale=10, border=4, dark="#000", light="#fff", xmldecl=False,
+                title=f"Scan to chat with {BOT_NAME} on WhatsApp")
+    return out.getvalue()
+
+
+def _qr_block() -> str:
+    return f"""<div class="qr">
+  <img src="/qr.svg" alt="QR code: scan to chat with {BOT_NAME} on WhatsApp" width="180" height="180">
+  <p><b>Scan to chat with {BOT_NAME}</b><br>Point your phone camera at the code to open WhatsApp.
+  <br><a href="/qr.png" download="vivid-whatsapp-qr.png">Download the QR code</a></p>
+</div>"""
+
+
 def _wa_button(label: str = f"Message {BOT_NAME} on WhatsApp") -> str:
     return f'<a class="btn btn-wa" href="{escape(whatsapp_link())}" rel="noopener">{escape(label)}</a>'
 
@@ -33,6 +57,7 @@ def _cta() -> str:
     return f"""<div class="cta">
 <p><b>Ready?</b> Say hi to {BOT_NAME} and send your first reminder.</p>
 {_wa_button()}
+{_qr_block()}
 </div>"""
 
 

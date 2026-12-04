@@ -76,6 +76,11 @@ CSS = """
   .price .amount { font-size: 2.6rem; font-weight: 800; margin: 0; }
   .price ul { text-align: left; display: inline-block; margin: 1rem 0 1.25rem; }
   .cta { text-align: center; margin: 2.5rem 0 0; }
+  .qr { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 1.5rem; }
+  .qr img { width: 180px; height: 180px; background: #fff; border-radius: 12px; padding: 6px;
+            border: 1px solid var(--line); }
+  .qr p { margin: 0; color: var(--muted); font-size: .95rem; }
+  .qr p b { color: var(--fg); }
   footer { border-top: 1px solid var(--line); padding: 20px 0 32px; font-size: .9rem; color: var(--muted); }
   footer a { margin-right: 1rem; display: inline-block; margin-bottom: 6px; }
 """

@@ -87,7 +87,7 @@ The tests use fake WhatsApp, Claude, ASR and SMS clients. They cover subscriptio
 
 ## Website
 
-The same Flask app serves the public site: `/` (home), `/how-it-works`, `/pricing`, plus `/privacy`, `/terms` and `/data-deletion`. Code: `vivid/site.py` (pages) and `vivid/pages.py` (shared layout and legal pages). The prices come from `STANDARD_PRICE_PESEWAS`, `PREMIUM_PRICE_PESEWAS`, `STANDARD_DAYS` and `PREMIUM_DAYS`; the WhatsApp buttons use `WHATSAPP_PUBLIC_NUMBER`. Logos are served from `brand/` at `/logo.png`, `/logo-256.png`, `/logo-64.png`. Domain and email options: `docs/DOMAIN_AND_EMAIL.md`.
+The same Flask app serves the public site: `/` (home), `/how-it-works`, `/pricing`, plus `/privacy`, `/terms` and `/data-deletion`. Code: `vivid/site.py` (pages) and `vivid/pages.py` (shared layout and legal pages). The prices come from `STANDARD_PRICE_PESEWAS`, `PREMIUM_PRICE_PESEWAS`, `STANDARD_DAYS` and `PREMIUM_DAYS`; the WhatsApp buttons use `WHATSAPP_PUBLIC_NUMBER`. Logos are served from `brand/` at `/logo.png`, `/logo-256.png`, `/logo-64.png`. A QR code that opens the same WhatsApp chat is at `/qr.svg` (website) and `/qr.png` (large, for flyers and posters). Domain and email options: `docs/DOMAIN_AND_EMAIL.md`.
 
 ## Deploy
 

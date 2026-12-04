@@ -718,3 +718,19 @@ def test_contact_email_shown_on_site_and_overridable(env, monkeypatch):
     monkeypatch.setenv("CONTACT_EMAIL", "hello@vividreminders.com")
     page = client.get("/privacy").get_data(as_text=True)
     assert "hello@vividreminders.com" in page and "vividreminders@gmail.com" not in page
+
+
+def test_whatsapp_qr_code_on_site_points_at_whatsapp_link(env, monkeypatch):
+    client, _, _ = env
+    monkeypatch.setenv("WHATSAPP_PUBLIC_NUMBER", "233201234567")
+    assert 'src="/qr.svg"' in client.get("/").get_data(as_text=True)
+    svg = client.get("/qr.svg")
+    assert svg.status_code == 200 and svg.mimetype == "image/svg+xml" and b"<svg" in svg.data
+    png = client.get("/qr.png")
+    assert png.status_code == 200 and png.data[:4] == b"\x89PNG"
+    import segno
+    from vivid import site
+    # The code encodes exactly the same link as the WhatsApp buttons.
+    assert site.whatsapp_link() == "https://wa.me/233201234567?text=Hi%20VIVID"
+    assert segno.make(site.whatsapp_link(), error="m").svg_inline() == segno.make(
+        "https://wa.me/233201234567?text=Hi%20VIVID", error="m").svg_inline()

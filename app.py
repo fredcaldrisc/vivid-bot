@@ -133,6 +133,16 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             abort(404)
         return send_from_directory(BRAND_DIR, f"vivid-icon-{size}.png", max_age=7 * 24 * 3600)
 
+    @app.get("/qr.svg")
+    def qr_svg():
+        return app.response_class(site.whatsapp_qr("svg"), mimetype="image/svg+xml",
+                                  headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.get("/qr.png")
+    def qr_png():
+        return app.response_class(site.whatsapp_qr("png"), mimetype="image/png",
+                                  headers={"Cache-Control": "public, max-age=3600"})
+
     @app.get("/favicon.ico")
     def favicon():
         return send_from_directory(BRAND_DIR, "vivid-icon-64.png", mimetype="image/png", max_age=7 * 24 * 3600)
