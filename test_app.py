@@ -537,7 +537,7 @@ def test_nudges_repeat_until_done(env):
     status_update(client, f"wamid.out.{len(wa.sent)}", "delivered")
     sent_before = len(wa.sent)
     bot.tick()
-    assert len(wa.sent) == sent_before                  # not yet: nudge interval is 10 minutes
+    assert len(wa.sent) == sent_before                  # not yet: first nudge comes after 10 minutes
 
     def age_last_sent(minutes):
         bot.db._exec("UPDATE reminders SET last_sent_at = ?", (iso(utcnow() - timedelta(minutes=minutes)),))
@@ -552,6 +552,37 @@ def test_nudges_repeat_until_done(env):
     age_last_sent(30)
     bot.tick()
     assert len(wa.sent) == after_done                   # no more nudges once Done
+
+
+def test_first_nudge_after_10_minutes_then_every_5(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.tick()
+    status_update(client, f"wamid.out.{len(wa.sent)}", "delivered")
+
+    def age_last_sent(minutes):
+        bot.db._exec("UPDATE reminders SET last_sent_at = ?", (iso(utcnow() - timedelta(minutes=minutes)),))
+
+    def nudges():
+        return bot.db.get_reminder(1)["nudge_count"]
+
+    age_last_sent(6)
+    bot.tick()
+    assert nudges() == 0                                # 6 minutes after the reminder: too early
+    age_last_sent(10)
+    bot.tick()
+    assert nudges() == 1                                # first nudge at 10 minutes
+    age_last_sent(4)
+    bot.tick()
+    assert nudges() == 1                                # 4 minutes after the first nudge: too early
+    age_last_sent(5)
+    bot.tick()
+    assert nudges() == 2                                # second nudge 5 minutes after the first
+    age_last_sent(5)
+    bot.tick()
+    assert nudges() == 3                                # and every 5 minutes after that
 
 
 def test_nudges_stop_after_max_repeats(env):

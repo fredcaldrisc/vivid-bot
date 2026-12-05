@@ -73,7 +73,8 @@ class VividBot:
         template_lang: str = "en",
         plans: dict | None = None,
         sms_schedule_minutes: tuple = (5, 15, 30),
-        nudge_interval_minutes: int = 10,
+        nudge_first_minutes: int = 10,
+        nudge_interval_minutes: int = 5,
         nudge_max_repeats: int = 6,
         missed_after_minutes: int = 120,
         owner_numbers: frozenset | set | tuple = (),
@@ -91,6 +92,7 @@ class VividBot:
         self.template_lang = template_lang
         self.plans = plans or build_plans(3000, 7000, 20, 30, 3)
         self.sms_schedule = [timedelta(minutes=m) for m in sms_schedule_minutes] or [timedelta(minutes=5)]
+        self.nudge_first = timedelta(minutes=nudge_first_minutes)
         self.nudge_interval = timedelta(minutes=nudge_interval_minutes)
         self.nudge_max = nudge_max_repeats
         self.missed_after = timedelta(minutes=missed_after_minutes)
@@ -544,9 +546,14 @@ class VividBot:
         return bool(pending)
 
     def send_nudges(self) -> int:
-        """Re-sends reminders that reached the phone but aren't Done yet, every nudge interval."""
+        """Re-sends reminders that reached the phone but aren't Done yet: the first nudge
+        `nudge_first` after the reminder, then one every `nudge_interval`."""
         count = 0
-        for r in self.db.nudge_due(utcnow() - self.nudge_interval, self.nudge_max):
+        now = utcnow()
+        for r in self.db.nudge_due(now - min(self.nudge_first, self.nudge_interval), self.nudge_max):
+            wait = self.nudge_first if r["nudge_count"] == 0 else self.nudge_interval
+            if now - parse_iso(r["last_sent_at"]) < wait:
+                continue
             with self._locks[r["phone"]]:
                 if not self.db.claim_nudge(r["id"], r["nudge_count"]):
                     continue

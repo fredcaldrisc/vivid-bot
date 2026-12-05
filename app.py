@@ -72,6 +72,7 @@ def build_bot(settings: Settings) -> VividBot:
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
         sms_schedule_minutes=settings.sms_schedule_minutes,
+        nudge_first_minutes=settings.nudge_first_minutes,
         nudge_interval_minutes=settings.nudge_interval_minutes,
         nudge_max_repeats=settings.nudge_max_repeats,
         missed_after_minutes=settings.missed_after_minutes,

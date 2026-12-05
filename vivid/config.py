@@ -61,8 +61,10 @@ class Settings:
     sms_schedule_minutes: tuple = field(default_factory=lambda: tuple(
         int(x) for x in os.environ.get("SMS_SCHEDULE_MINUTES", "5,15,30").split(",") if x.strip()
     ))
-    # Nudge: re-send a delivered reminder every N minutes until Done, at most this many extra times.
-    nudge_interval_minutes: int = field(default_factory=lambda: int(os.environ.get("NUDGE_INTERVAL_MINUTES", "10")))
+    # Nudge: re-send a delivered reminder until Done, at most NUDGE_MAX_REPEATS extra times.
+    # First nudge this many minutes after the reminder, then one every NUDGE_INTERVAL_MINUTES.
+    nudge_first_minutes: int = field(default_factory=lambda: int(os.environ.get("NUDGE_FIRST_MINUTES", "10")))
+    nudge_interval_minutes: int = field(default_factory=lambda: int(os.environ.get("NUDGE_INTERVAL_MINUTES", "5")))
     nudge_max_repeats: int = field(default_factory=lambda: int(os.environ.get("NUDGE_MAX_REPEATS", "6")))
 
     @property

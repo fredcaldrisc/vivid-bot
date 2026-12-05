@@ -13,7 +13,8 @@ A WhatsApp-only AI reminder bot. Subscribers buy **Vivid Reminders**; in chat, t
 
    Both come with a **✅ Done** button.
 5. **SMS fallback:** if WhatsApp hasn't reached the phone within 5 minutes (phone off or no data), or the send fails, VIVID sends the reminder by SMS through Arkesel.
-6. **Done / Missed / Upcoming:** tapping Done (or replying `done`) marks it Done. A reminder not marked Done within 2 hours becomes Missed. `list` shows all three.
+6. **Nudges:** if a delivered reminder isn't marked Done, VIVID nudges 10 minutes later, then every 5 minutes (up to 6 nudges). Change with `NUDGE_FIRST_MINUTES`, `NUDGE_INTERVAL_MINUTES`, `NUDGE_MAX_REPEATS`.
+7. **Done / Missed / Upcoming:** tapping Done (or replying `done`) marks it Done. A reminder not marked Done within 2 hours becomes Missed. `list` shows all three.
 
 Reminders always go to the subscriber. "Who" is the person the task involves, and it appears in the reminder text.
 
