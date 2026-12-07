@@ -279,21 +279,22 @@ class VividBot:
         self.say(phone, "🗑️ Done. All your VIVID data has been deleted. Message me any time to start again.")
 
     def _mark_done(self, phone: str, reminder_id: int, tapped_message: str | None = None) -> None:
-        """Marks a reminder Done. The reply quotes the reminder itself (WhatsApp shows the reminder
-        copied above a short "Well done!"), and a ✅ reaction sits at the bottom of the reminder."""
+        """Marks a reminder Done by putting a ✅ on the reminder bubble itself (and on every nudge
+        copy of it), with no extra message, so the chat reads like a tidy archive of reminders.
+        WhatsApp's API can't edit or delete sent messages, so a reaction is the neatest mark."""
         if self.db.set_outcome(phone, reminder_id, "done"):
-            reminder_msg = tapped_message or self.db.last_message_of(reminder_id)
-            if reminder_msg:
+            bubbles = self.db.messages_of(reminder_id)
+            if tapped_message and tapped_message not in bubbles:
+                bubbles.append(tapped_message)
+            marked = 0
+            for wamid in bubbles:
                 try:
-                    self.wa.send_reaction(phone, reminder_msg, "✅")
+                    self.wa.send_reaction(phone, wamid, "✅")
+                    marked += 1
                 except Exception:
-                    log.warning("Could not react to reminder %s", reminder_id, exc_info=True)
-                try:
-                    self.wa.send_text(phone, "Well done! ✅", reply_to=reminder_msg)
-                    return
-                except Exception:
-                    log.warning("Could not quote reminder %s in the Done reply", reminder_id, exc_info=True)
-            self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
+                    log.warning("Could not put ✅ on a message of reminder %s", reminder_id, exc_info=True)
+            if not marked:
+                self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
         else:
             self.say(phone, "I couldn't find that reminder. Reply *list* to see yours.")
 
@@ -518,7 +519,8 @@ class VividBot:
             return self._deliver(r, again=again), "sent"
         # Outside the 24h window only an approved template may be sent.
         wamid = self.wa.send_template(
-            r["phone"], self.template_name, self.template_lang, [r["reminder_text"]], button_payload=f"open:{r['id']}"
+            r["phone"], self.template_name, self.template_lang, [r["reminder_text"]],
+            button_payloads=[f"done:{r['id']}", f"open:{r['id']}"],   # buttons: ✅ Done, Open reminder
         )
         return wamid, ("awaiting_play" if r["vivid_kind"] == "voice" else "sent")
 

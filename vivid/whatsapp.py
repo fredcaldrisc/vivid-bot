@@ -70,15 +70,16 @@ class WhatsApp:
         )
 
     def send_template(
-        self, to: str, name: str, lang: str, body_params: list[str], button_payload: str | None = None
+        self, to: str, name: str, lang: str, body_params: list[str], button_payloads: list[str] = ()
     ) -> str | None:
+        """`button_payloads[i]` is what the template's i-th quick-reply button sends back when tapped."""
         # Template parameters may not contain newlines/tabs or 4+ consecutive spaces.
         params = [{"type": "text", "text": " ".join(p.split())[:1000]} for p in body_params]
         components = [{"type": "body", "parameters": params}]
-        if button_payload:
+        for index, payload in enumerate(button_payloads):
             components.append(
-                {"type": "button", "sub_type": "quick_reply", "index": "0",
-                 "parameters": [{"type": "payload", "payload": button_payload}]}
+                {"type": "button", "sub_type": "quick_reply", "index": str(index),
+                 "parameters": [{"type": "payload", "payload": payload}]}
             )
         return self._send(
             {

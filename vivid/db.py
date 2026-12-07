@@ -212,13 +212,12 @@ class Database:
         )
 
     # ---- WhatsApp delivery tracking ----
-    def last_message_of(self, reminder_id: int) -> str | None:
-        """WhatsApp id of the most recent message that carried this reminder (the latest nudge)."""
-        row = self._exec(
-            "SELECT wa_message_id FROM message_map WHERE reminder_id = ? ORDER BY rowid DESC LIMIT 1",
-            (reminder_id,),
-        ).fetchone()
-        return row[0] if row else None
+    def messages_of(self, reminder_id: int) -> list[str]:
+        """WhatsApp ids of every message that carried this reminder (first send and each nudge)."""
+        rows = self._exec(
+            "SELECT wa_message_id FROM message_map WHERE reminder_id = ? ORDER BY rowid", (reminder_id,),
+        ).fetchall()
+        return [row[0] for row in rows]
 
     def link_message(self, wa_message_id: str | None, reminder_id: int) -> None:
         if not wa_message_id:

@@ -45,9 +45,11 @@ People who haven't subscribed get a payment link instead.
 3. Create a **permanent System User token** with `whatsapp_business_messaging` permission, and copy the Phone Number ID.
 4. **Create the reminder template.** WhatsApp only lets a business send free-form messages within 24 hours of the user's last message. Reminders set for later than that must go out as a pre-approved template. Create a *Utility* template named `vivid_reminder`:
    - Body: `⏰ VIVID reminder: {{1}}`
-   - Quick-reply button: `Open reminder`
+   - Quick-reply buttons, **in this order**: `✅ Done`, then `Open reminder`
 
-   Tapping **Open reminder** opens the full reminder with its Done button, and plays the voice note if there is one. Templates can't carry audio.
+   Tapping **✅ Done** marks it done straight away. **Open reminder** opens the full reminder and plays the voice note if there is one (templates can't carry audio).
+
+   When a reminder is marked Done, VIVID puts a ✅ reaction on the reminder bubble (and on every nudge copy) instead of sending another message. WhatsApp's API can't edit or delete sent messages, so this keeps the chat as tidy as possible.
 5. Subscribe the webhook to the **`messages`** field. That one subscription also carries the delivered/read statuses the SMS fallback relies on.
 
 ### 2. Claude

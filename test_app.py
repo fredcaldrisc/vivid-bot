@@ -43,8 +43,8 @@ class FakeWhatsApp:
     def send_buttons(self, to, text, buttons):
         return self._record("buttons", to, text, buttons)
 
-    def send_template(self, to, name, lang, params, button_payload=None):
-        return self._record("template", to, params[0], button_payload)
+    def send_template(self, to, name, lang, params, button_payloads=()):
+        return self._record("template", to, params[0], list(button_payloads))
 
     def download_media(self, media_id):
         return b"OggS-fake-voice", "audio/ogg; codecs=opus"
@@ -247,7 +247,7 @@ def test_outside_24h_window_uses_template_then_plays_voice_on_reply(env):
     bot.fire_due()
     assert wa.sent[-1][0] == "template"
     [reminder_id] = [r[0] for r in bot.db._exec("SELECT id FROM reminders").fetchall()]
-    assert wa.sent[-1][3] == f"open:{reminder_id}"
+    assert wa.sent[-1][3] == [f"done:{reminder_id}", f"open:{reminder_id}"]
     webhook(client, {"from": PHONE, "id": "wamid.btn", "type": "button", "button": {"payload": f"open:{reminder_id}", "text": "Open"}})
     assert ("audio", PHONE, "uploaded-media-1") in wa.sent[-3:]
 
@@ -333,7 +333,7 @@ def test_done_button_missed_and_list_sections(env):
     create_reminder(client)                                   # #3 -> Upcoming
     webhook(client, {"from": PHONE, "id": "wamid.done1", "type": "interactive",
                      "interactive": {"type": "button_reply", "button_reply": {"id": "done:1", "title": "✅ Done"}}})
-    assert wa.last_text() == "Well done! ✅"
+    assert wa.sent[-1][0] == "reaction" and wa.sent[-1][3] == "✅"
     bot.db._exec("UPDATE reminders SET fired_at = ? WHERE id = 2", (iso(utcnow() - timedelta(hours=3)),))
     bot.tick()
     webhook(client, text_msg("list"))
@@ -569,19 +569,39 @@ def test_done_reply_quotes_the_reminder(env):
     webhook(client, {"from": PHONE, "id": "wamid.tap", "type": "interactive", "context": {"id": reminder_wamid},
                      "interactive": {"type": "button_reply", "button_reply": {"id": "done:1", "title": "✅ Done"}}})
     assert bot.db.get_reminder(1)["outcome"] == "done"
-    assert wa.sent[-2] == ("reaction", PHONE, reminder_wamid, "✅")    # ✅ under the reminder bubble
-    assert wa.sent[-1] == ("text", PHONE, "Well done! ✅", reminder_wamid)  # short reply quoting it
+    assert wa.sent[-1] == ("reaction", PHONE, reminder_wamid, "✅")    # ✅ on the reminder bubble itself
+    assert not any(m[0] == "text" and "Well done" in m[2] for m in wa.sent)  # no extra chat message
 
 
-def test_typed_done_quotes_the_latest_reminder_message(env):
+def test_done_marks_every_nudge_copy(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE)
     create_reminder(client)
     make_due(bot)
     bot.tick()
-    reminder_wamid = f"wamid.out.{len(wa.sent)}"
+    first = f"wamid.out.{len(wa.sent)}"
+    status_update(client, first, "delivered")
+    bot.db._exec("UPDATE reminders SET last_sent_at = ?", (iso(utcnow() - timedelta(minutes=11)),))
+    bot.tick()
+    nudge = f"wamid.out.{len(wa.sent)}"
+    sent_before = len(wa.sent)
     webhook(client, text_msg("done"))
-    assert wa.sent[-1] == ("text", PHONE, "Well done! ✅", reminder_wamid)
+    assert wa.sent[sent_before:] == [("reaction", PHONE, first, "✅"), ("reaction", PHONE, nudge, "✅")]
+
+
+def test_template_reminder_has_a_done_button(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    bot.db._exec("UPDATE users SET last_inbound_at = ?", (iso(utcnow() - timedelta(hours=30)),))
+    make_due(bot)
+    bot.tick()
+    assert wa.sent[-1][0] == "template"
+    template_wamid = f"wamid.out.{len(wa.sent)}"
+    webhook(client, {"from": PHONE, "id": "wamid.tpl", "type": "button", "context": {"id": template_wamid},
+                     "button": {"payload": "done:1", "text": "✅ Done"}})
+    assert bot.db.get_reminder(1)["outcome"] == "done"
+    assert wa.sent[-1] == ("reaction", PHONE, template_wamid, "✅")
 
 
 def test_first_nudge_after_10_minutes_then_every_5(env):
