@@ -137,7 +137,7 @@ class VividBot:
         kind = msg.get("type")
 
         if kind in ("button", "interactive"):
-            self._handle_button(phone, self._button_id(msg))
+            self._handle_button(phone, self._button_id(msg), (msg.get("context") or {}).get("id"))
             return
 
         # A reply opens the 24h window, so voice reminders that fired outside it can now play.
@@ -250,14 +250,14 @@ class VividBot:
         interactive = msg.get("interactive") or {}
         return (interactive.get("button_reply") or {}).get("id", "")
 
-    def _handle_button(self, phone: str, button_id: str) -> None:
+    def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
         if not raw_id.isdigit():
             self._deliver_awaiting(phone, voice_only=True)
             return
         reminder_id = int(raw_id)
         if action == "done":
-            self._mark_done(phone, reminder_id)
+            self._mark_done(phone, reminder_id, tapped_message)
         elif action == "open":
             reminder = self.db.get_reminder(reminder_id)
             if reminder and reminder["phone"] == phone:
@@ -278,8 +278,21 @@ class VividBot:
         log.info("Deleted all data for a subscriber on request")
         self.say(phone, "🗑️ Done. All your VIVID data has been deleted. Message me any time to start again.")
 
-    def _mark_done(self, phone: str, reminder_id: int) -> None:
+    def _mark_done(self, phone: str, reminder_id: int, tapped_message: str | None = None) -> None:
+        """Marks a reminder Done. The reply quotes the reminder itself (WhatsApp shows the reminder
+        copied above a short "Well done!"), and a ✅ reaction sits at the bottom of the reminder."""
         if self.db.set_outcome(phone, reminder_id, "done"):
+            reminder_msg = tapped_message or self.db.last_message_of(reminder_id)
+            if reminder_msg:
+                try:
+                    self.wa.send_reaction(phone, reminder_msg, "✅")
+                except Exception:
+                    log.warning("Could not react to reminder %s", reminder_id, exc_info=True)
+                try:
+                    self.wa.send_text(phone, "Well done! ✅", reply_to=reminder_msg)
+                    return
+                except Exception:
+                    log.warning("Could not quote reminder %s in the Done reply", reminder_id, exc_info=True)
             self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
         else:
             self.say(phone, "I couldn't find that reminder. Reply *list* to see yours.")

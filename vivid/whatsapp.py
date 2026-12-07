@@ -33,8 +33,16 @@ class WhatsApp:
         messages = resp.json().get("messages") or [{}]
         return messages[0].get("id")
 
-    def send_text(self, to: str, text: str) -> str | None:
-        return self._send({"to": to, "type": "text", "text": {"body": text[:4096]}})
+    def send_text(self, to: str, text: str, reply_to: str | None = None) -> str | None:
+        """`reply_to` (a wamid) makes WhatsApp show that message quoted above this one."""
+        payload = {"to": to, "type": "text", "text": {"body": text[:4096]}}
+        if reply_to:
+            payload["context"] = {"message_id": reply_to}
+        return self._send(payload)
+
+    def send_reaction(self, to: str, message_id: str, emoji: str) -> str | None:
+        """Puts a small emoji on an earlier message (shown at the bottom of its bubble)."""
+        return self._send({"to": to, "type": "reaction", "reaction": {"message_id": message_id, "emoji": emoji}})
 
     def send_audio(self, to: str, media_id: str) -> str | None:
         return self._send({"to": to, "type": "audio", "audio": {"id": media_id}})

@@ -29,8 +29,13 @@ class FakeWhatsApp:
         self.sent.append(item)
         return f"wamid.out.{len(self.sent)}"
 
-    def send_text(self, to, text):
+    def send_text(self, to, text, reply_to=None):
+        if reply_to:
+            return self._record("text", to, text, reply_to)
         return self._record("text", to, text)
+
+    def send_reaction(self, to, message_id, emoji):
+        return self._record("reaction", to, message_id, emoji)
 
     def send_audio(self, to, media_id):
         return self._record("audio", to, media_id)
@@ -328,7 +333,7 @@ def test_done_button_missed_and_list_sections(env):
     create_reminder(client)                                   # #3 -> Upcoming
     webhook(client, {"from": PHONE, "id": "wamid.done1", "type": "interactive",
                      "interactive": {"type": "button_reply", "button_reply": {"id": "done:1", "title": "✅ Done"}}})
-    assert "marked as *Done*" in wa.last_text()
+    assert wa.last_text() == "Well done! ✅"
     bot.db._exec("UPDATE reminders SET fired_at = ? WHERE id = 2", (iso(utcnow() - timedelta(hours=3)),))
     bot.tick()
     webhook(client, text_msg("list"))
@@ -552,6 +557,31 @@ def test_nudges_repeat_until_done(env):
     age_last_sent(30)
     bot.tick()
     assert len(wa.sent) == after_done                   # no more nudges once Done
+
+
+def test_done_reply_quotes_the_reminder(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.tick()
+    reminder_wamid = f"wamid.out.{len(wa.sent)}"
+    webhook(client, {"from": PHONE, "id": "wamid.tap", "type": "interactive", "context": {"id": reminder_wamid},
+                     "interactive": {"type": "button_reply", "button_reply": {"id": "done:1", "title": "✅ Done"}}})
+    assert bot.db.get_reminder(1)["outcome"] == "done"
+    assert wa.sent[-2] == ("reaction", PHONE, reminder_wamid, "✅")    # ✅ under the reminder bubble
+    assert wa.sent[-1] == ("text", PHONE, "Well done! ✅", reminder_wamid)  # short reply quoting it
+
+
+def test_typed_done_quotes_the_latest_reminder_message(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.tick()
+    reminder_wamid = f"wamid.out.{len(wa.sent)}"
+    webhook(client, text_msg("done"))
+    assert wa.sent[-1] == ("text", PHONE, "Well done! ✅", reminder_wamid)
 
 
 def test_first_nudge_after_10_minutes_then_every_5(env):

@@ -212,6 +212,14 @@ class Database:
         )
 
     # ---- WhatsApp delivery tracking ----
+    def last_message_of(self, reminder_id: int) -> str | None:
+        """WhatsApp id of the most recent message that carried this reminder (the latest nudge)."""
+        row = self._exec(
+            "SELECT wa_message_id FROM message_map WHERE reminder_id = ? ORDER BY rowid DESC LIMIT 1",
+            (reminder_id,),
+        ).fetchone()
+        return row[0] if row else None
+
     def link_message(self, wa_message_id: str | None, reminder_id: int) -> None:
         if not wa_message_id:
             return
