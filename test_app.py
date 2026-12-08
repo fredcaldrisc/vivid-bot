@@ -888,6 +888,29 @@ def test_notes_can_be_downloaded_as_pdf(env):
     assert "couldn't find that note" in wa.last_text()
 
 
+def test_download_requests_understood_however_typed():
+    from vivid.bot import parse_download
+    for text, expected in [
+        ("download note 3", (True, 3)), ("Download note #3.", (True, 3)), ("download sticky note 3", (True, 3)),
+        ("pdf 3", (True, 3)), ("note 3 pdf", (True, 3)), ("download note", (True, None)),
+        ("download notes", (True, None)), ("Download all my notes!", (True, None)), ("download", (True, None)),
+        ("pdf", (True, None)), ("save notes", (True, None)), ("download my notes as pdf", (True, None)),
+    ]:
+        assert parse_download(" ".join(text.lower().split())) == expected, text
+    for text in ["save my number 0244123456", "remind me to download the report at 3pm",
+                 "save the date: wedding on 12 december", "print the invoices for Kofi tomorrow", "save"]:
+        assert parse_download(text.lower())[0] is False, text
+
+
+def test_download_note_without_number_sends_all_notes(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    webhook(client, text_msg("Download note"))
+    assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".pdf")
+    assert bot.db.count_notes(PHONE) == 1          # the request was not saved as another note
+
+
 def test_sticky_notes_take_turns_through_colours():
     from datetime import datetime
     from vivid.stickynote import PALETTE, sticky_note_pages

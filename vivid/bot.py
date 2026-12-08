@@ -53,8 +53,25 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
-DOWNLOAD_NOTE_RE = re.compile(r"^(?:download|pdf|save)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
-DOWNLOAD_NOTES_WORDS = {"download notes", "download my notes", "download all notes", "pdf notes", "save notes"}
+DOWNLOAD_WORDS = {"download", "pdf", "export", "save", "print"}
+
+
+def parse_download(command: str) -> tuple[bool, int | None]:
+    """Understands short download requests, however they're typed: "download note 3", "Download note #3.",
+    "download sticky note 3", "pdf 3", "download notes", "download all my notes", "download", "pdf".
+    Returns (is_download_request, note_number or None for all notes)."""
+    words = re.sub(r"[^\w\s]", " ", command.lower()).split()
+    if not words or len(words) > 6 or not DOWNLOAD_WORDS & set(words):
+        return False, None
+    if words[0] not in DOWNLOAD_WORDS and words[-1] not in DOWNLOAD_WORDS:
+        return False, None       # e.g. a longer sentence that only mentions "save" somewhere
+    rest = [w for w in words if w not in DOWNLOAD_WORDS]
+    numbers = [int(w) for w in rest if w.isdigit()]
+    others = set(rest) - {"note", "notes", "sticky", "my", "all", "the", "as", "a", "of", "it", "me", "file"}
+    others = {w for w in others if not w.isdigit()}
+    if others or ("save" in words and not ({"note", "notes"} & set(words))):
+        return False, None       # "save my number", "save the date..." are not download requests
+    return True, (numbers[0] if numbers else None)
 
 
 def fmt_time(dt: datetime) -> str:
@@ -237,19 +254,22 @@ class VividBot:
         if match := DELETE_NOTE_RE.match(command):
             self._delete_note(phone, int(match.group(1)))
             return
-        if match := DOWNLOAD_NOTE_RE.match(command):
-            note = self.db.get_note(phone, int(match.group(1)))
-            if note:
-                self._send_notes_pdf(phone, [note])
-            else:
-                self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
-            return
-        if command in DOWNLOAD_NOTES_WORDS:
+        is_download, note_number = parse_download(command)
+        if is_download:
+            log.info("Notes PDF requested (%s)", f"note {note_number}" if note_number else "all notes")
+            if note_number:
+                note = self.db.get_note(phone, note_number)
+                if note:
+                    self._send_notes_pdf(phone, [note])
+                else:
+                    self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
+                return
             notes = list(reversed(self.db.list_notes(phone, limit=500)))
             if notes:
                 self._send_notes_pdf(phone, notes)
             else:
-                self.say(phone, "You have no sticky notes yet.")
+                self.say(phone, "You have no sticky notes yet. Send me anything you want to keep and I'll "
+                                "save it as a sticky note.")
             return
         if match := CANCEL_RE.match(command):
             ok = self.db.cancel_reminder(phone, int(match.group(1)))
