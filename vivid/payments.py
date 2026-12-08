@@ -27,8 +27,9 @@ class Paystack:
         """Returns (reference, payment_url) for one period of the given plan (a vivid.plans.Plan)."""
         reference = f"vivid-{plan.key}-{phone}-{uuid.uuid4().hex[:10]}"
         payload = {
-            # Paystack requires an email; WhatsApp gives us a phone number only.
-            "email": f"{phone}@subscribers.vivid.invalid",
+            # Paystack requires a valid email; WhatsApp gives us a phone number only. Use the
+            # company inbox with a "+phone" tag, so receipts land there and stay per customer.
+            "email": self.customer_email(phone),
             "amount": plan.price_pesewas,
             "currency": "GHS",
             "reference": reference,
@@ -42,8 +43,17 @@ class Paystack:
             headers={"Authorization": f"Bearer {self.secret_key}"},
             timeout=20,
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            # Paystack explains the problem in the body (bad key, invalid email, currency not enabled...).
+            raise RuntimeError(f"Paystack initialize failed ({resp.status_code}): {resp.text[:300]}")
         return reference, resp.json()["data"]["authorization_url"]
+
+    @staticmethod
+    def customer_email(phone: str) -> str:
+        from .pages import contact_email
+
+        local, _, domain = contact_email().partition("@")
+        return f"{local}+{phone}@{domain}"
 
     def valid_signature(self, raw_body: bytes, signature: str) -> bool:
         expected = hmac.new(self.secret_key.encode(), raw_body, hashlib.sha512).hexdigest()

@@ -48,7 +48,7 @@ class Settings:
     asr_key: str = field(default_factory=lambda: os.environ.get("ASR_KEY", ""))
 
     # Subscriptions (Paystack, supports Ghana mobile money)
-    paystack_secret: str = field(default_factory=lambda: os.environ.get("PAYSTACK_SECRET_KEY", ""))
+    paystack_secret: str = field(default_factory=lambda: _secret("PAYSTACK_SECRET_KEY"))
     # Plans (pesewas: 3000 = GHS 30). Premium adds SMS backup.
     standard_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("STANDARD_PRICE_PESEWAS", "3000")))
     premium_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_PESEWAS", "7000")))

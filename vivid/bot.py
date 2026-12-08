@@ -681,7 +681,9 @@ class VividBot:
 
     def _send_checkout(self, phone: str, plan_key: str) -> None:
         plan = self.plans[plan_key]
-        if self.payments.enabled:
+        if not self.payments.enabled:
+            log.error("Checkout requested but PAYSTACK_SECRET_KEY is not set on the server")
+        else:
             try:
                 reference, url = self.payments.create_checkout(phone, plan)
                 self.db.add_payment(reference, phone, plan.key)
