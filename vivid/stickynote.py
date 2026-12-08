@@ -20,6 +20,21 @@ PAD = 70
 BG = (241, 238, 232)
 YELLOW = (255, 233, 128)
 YELLOW_DARK = (247, 214, 92)
+# Notes take turns through these colours (note #1 yellow, #2 pink, #3 blue...), so a list of
+# notes looks like a real sticky-note board. Each pair: (paper, darker strip/line).
+PALETTE = [
+    (YELLOW, YELLOW_DARK),                  # yellow
+    ((255, 196, 214), (244, 158, 186)),     # pink
+    ((182, 222, 255), (138, 196, 244)),     # blue
+    ((196, 240, 180), (152, 216, 132)),     # green
+    ((255, 207, 150), (246, 176, 102)),     # orange
+    ((222, 206, 255), (190, 166, 246)),     # lilac
+]
+
+
+def note_colours(number: int | None) -> tuple[tuple, tuple]:
+    """The colour for note #number; the same note always gets the same colour."""
+    return PALETTE[((number or 1) - 1) % len(PALETTE)]
 INK = (45, 40, 30)
 MUTED = (110, 98, 66)
 ACCENT = (176, 64, 156)          # from the VIVID logo's magenta
@@ -73,7 +88,9 @@ def _png(img: Image.Image) -> bytes:
 
 
 def _draw_page(height: int, header: str, title_lines: list[str], title_font, body_lines: list[str], body_font,
-               step: int, footer_lines: list[tuple[str, str, tuple]]) -> Image.Image:
+               step: int, footer_lines: list[tuple[str, str, tuple]],
+               colours: tuple[tuple, tuple] = (YELLOW, YELLOW_DARK)) -> Image.Image:
+    paper, strip = colours
     img = Image.new("RGB", (SIZE, height), BG)
     note = (NOTE[0], NOTE[1], NOTE[2], height - 70)
 
@@ -83,8 +100,8 @@ def _draw_page(height: int, header: str, title_lines: list[str], title_font, bod
     blurred = shadow.filter(ImageFilter.GaussianBlur(18))
     img.paste(blurred, (0, 0), blurred)
     draw = ImageDraw.Draw(img)
-    draw.rectangle(note, fill=YELLOW)
-    draw.rectangle((note[0], note[1], note[2], note[1] + 18), fill=YELLOW_DARK)        # sticky strip
+    draw.rectangle(note, fill=paper)
+    draw.rectangle((note[0], note[1], note[2], note[1] + 18), fill=strip)              # sticky strip
     draw.rectangle((SIZE // 2 - 110, note[1] - 28, SIZE // 2 + 110, note[1] + 26), fill=(232, 224, 204))  # tape
 
     left, right = note[0] + PAD, note[2] - PAD
@@ -103,7 +120,7 @@ def _draw_page(height: int, header: str, title_lines: list[str], title_font, bod
 
     footer_font, footer_bold = _font(REGULAR, 32), _font(BOLD, 32)
     footer_top = note[3] - PAD - len(footer_lines) * 48
-    draw.line((left, footer_top - 26, right, footer_top - 26), fill=YELLOW_DARK, width=4)
+    draw.line((left, footer_top - 26, right, footer_top - 26), fill=strip, width=4)
     for i, (label, value, colour) in enumerate(footer_lines):
         fy = footer_top + i * 48
         draw.text((left, fy), label, font=footer_bold, fill=colour)
@@ -116,6 +133,7 @@ def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: da
     """Draws a note in full, however long. Short notes are a 1080×1080 square; longer ones grow
     taller (up to a phone-screen height) and then continue on further pages marked 1/3, 2/3..."""
     width = NOTE[2] - NOTE[0] - 2 * PAD
+    colours = note_colours(number)
     title_font = _font(BOLD, 54)
     title_lines = _wrap(title.strip() or "Note", title_font, width)[:3]
     footer = [("Saved", when_text(saved_at), MUTED)]
@@ -133,7 +151,7 @@ def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: da
         lines = _wrap(body.strip(), font, width)
         if head_h + title_h + len(lines) * step + foot_h <= SIZE:
             header = f"STICKY NOTE{f'  #{number}' if number else ''}"
-            return [_draw_page(SIZE, header, title_lines, title_font, lines, font, step, footer)]
+            return [_draw_page(SIZE, header, title_lines, title_font, lines, font, step, footer, colours)]
 
     # A long note: fixed readable font, pages as tall as needed, nothing cut off.
     font, step = _font(REGULAR, BODY_SIZE), BODY_STEP
@@ -158,7 +176,7 @@ def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: da
         page_no = f"  ·  {i + 1}/{len(chunks)}" if len(chunks) > 1 else ""
         header = f"STICKY NOTE{f'  #{number}' if number else ''}{page_no}"
         pages.append(_draw_page(height, header, first_title if i == 0 else cont_title,
-                                title_font if i == 0 else cont_font, chunk, font, step, footer))
+                                title_font if i == 0 else cont_font, chunk, font, step, footer, colours))
     return pages
 
 

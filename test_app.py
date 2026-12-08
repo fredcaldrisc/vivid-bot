@@ -888,6 +888,17 @@ def test_notes_can_be_downloaded_as_pdf(env):
     assert "couldn't find that note" in wa.last_text()
 
 
+def test_sticky_notes_take_turns_through_colours():
+    from datetime import datetime
+    from vivid.stickynote import PALETTE, sticky_note_pages
+    paper = lambda n: sticky_note_pages("T", "b", datetime(2026, 12, 8, 9, 0), None, n)[0].getpixel((540, 600))
+    colours = [paper(n) for n in range(1, len(PALETTE) + 1)]
+    assert len(set(colours)) == len(PALETTE)                  # every note in a row has a different colour
+    assert paper(len(PALETTE) + 1) == colours[0]              # then the colours start again
+    long_pages = sticky_note_pages("T", "word " * 900, datetime(2026, 12, 8, 9, 0), None, 2)
+    assert len({p.getpixel((540, 600)) for p in long_pages}) == 1   # all pages of one note match
+
+
 def test_sticky_note_picture_renders_twi_and_reminder():
     from datetime import datetime
     from vivid.stickynote import render_sticky_note
