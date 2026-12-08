@@ -675,11 +675,31 @@ class VividBot:
             "by text or voice note.\n\n"
             f"🎁 Your *{self.trial_days}-day free trial* has started (until {fmt_time(until.astimezone(self.tz))}). "
             "No payment needed.\n\n"
-            "Try it now: tell me *what*, *when* and *who*, by text or voice note:\n"
+            "⏰ *Reminders:* tell me *what*, *when* and *who*, by text or voice note:\n"
             "   _Remind me to call mom at 6:30pm_\n\n"
+            "📌 *Sticky notes:* send me anything you want to keep (meeting points, shopping lists, ideas) and "
+            "I save it as a sticky note with the date and time. If it mentions a time, I set the reminder too. "
+            "Send *notes* to see them all.\n\n"
             "Send *help* any time to see everything I can do.",
         )
+        self._send_sample_note(phone)
         return True
+
+    def _send_sample_note(self, phone: str) -> None:
+        """Shows a new user what a sticky note looks like. Skipped quietly if the picture fails."""
+        now = utcnow().astimezone(self.tz)
+        meeting = (now + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
+        try:
+            png = render_sticky_note(
+                "Board meeting",
+                "Head office, 2nd floor. Bring the Q4 budget and the new staff list. Ask Ama about the projector.",
+                now, meeting,
+            )
+            media_id = self.wa.upload_media(png, "image/png", filename="sample-sticky-note.png")
+            self.wa.send_image(phone, media_id, "👆 A sample sticky note. Send me your own, e.g. "
+                                                f"_Board meeting {meeting:%A} 10am at head office, bring the Q4 budget_")
+        except Exception:
+            log.warning("Could not send the sample sticky note", exc_info=True)
 
     def _premium_line(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]

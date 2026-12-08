@@ -675,7 +675,10 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
     client, bot, wa = env
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
     webhook(client, text_msg("hi"))
-    assert "7-day free trial" in wa.last_text() and "No payment needed" in wa.last_text()
+    welcome, sample = wa.sent[-2], wa.sent[-1]
+    assert "7-day free trial" in welcome[2] and "No payment needed" in welcome[2]
+    assert "Sticky notes" in welcome[2] and "*notes*" in welcome[2]
+    assert sample[0] == "image" and "sample sticky note" in sample[2]   # picture of a sample note
     user = bot.db.get_user(PHONE)
     assert bot.is_subscribed(user) and bot.on_trial(user)
     until = parse_iso(user["subscribed_until"])
