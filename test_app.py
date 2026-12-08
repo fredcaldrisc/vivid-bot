@@ -927,6 +927,25 @@ def test_download_asks_gallery_or_pdf_then_sends_it(env):
     assert wa.sent[-1][0] == "image"
 
 
+def test_pdf_comes_with_a_private_downloads_link(env):
+    import re as _re
+    client, bot, wa = env
+    bot.public_base_url = "https://vivid.example"
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    webhook(client, text_msg("pdf 1"))
+    kind, _, caption, filename = wa.sent[-1]
+    assert kind == "document" and "Downloads" in caption and "24 hours" in caption
+    token = _re.search(r"https://vivid\.example/d/(\S+)", caption).group(1)
+    resp = client.get(f"/d/{token}")
+    assert resp.status_code == 200 and resp.data[:5] == b"%PDF-"
+    assert resp.headers["Content-Disposition"] == f'attachment; filename="{filename}"'
+    assert client.get(f"/d/{token}", headers={"User-Agent": "WhatsApp/2.24"}).status_code == 204
+    assert client.get("/d/not-a-real-token").status_code == 404
+    bot.db._exec("UPDATE download_links SET expires_at = ?", (iso(utcnow() - timedelta(minutes=1)),))
+    assert client.get(f"/d/{token}").status_code == 404           # expired after 24 hours
+
+
 def test_sticky_notes_take_turns_through_colours():
     from datetime import datetime
     from vivid.stickynote import PALETTE, sticky_note_pages

@@ -6,8 +6,9 @@ before running more than one instance.
 
 import hashlib
 import json
+import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import RLock
 
@@ -58,6 +59,12 @@ CREATE INDEX IF NOT EXISTS idx_notes_phone ON notes(phone, id);
 CREATE TABLE IF NOT EXISTS trial_claims (
     phone_hash TEXT PRIMARY KEY,         -- one-way code of the number: one free trial per number,
     claimed_at TEXT NOT NULL             -- kept after "delete my data" so the trial can't be repeated
+);
+CREATE TABLE IF NOT EXISTS download_links (
+    token TEXT PRIMARY KEY,              -- long random secret in the link /d/<token>
+    phone TEXT NOT NULL,
+    note_ids TEXT NOT NULL,              -- JSON list of note ids
+    expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
     reference TEXT PRIMARY KEY,
@@ -347,6 +354,7 @@ class Database:
             )
             self._conn.execute("DELETE FROM reminders WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM notes WHERE phone = ?", (phone,))
+            self._conn.execute("DELETE FROM download_links WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
             return paths
 
@@ -357,6 +365,23 @@ class Database:
             (phone, title, body, reminder_id, iso(utcnow())),
         )
         return cur.lastrowid
+
+    def add_download_link(self, phone: str, note_ids: list[int], hours: int) -> str:
+        token = secrets.token_urlsafe(24)
+        expires = utcnow() + timedelta(hours=hours)
+        with self._lock:
+            self._conn.execute("DELETE FROM download_links WHERE expires_at < ?", (iso(utcnow()),))
+            self._conn.execute(
+                "INSERT INTO download_links (token, phone, note_ids, expires_at) VALUES (?, ?, ?, ?)",
+                (token, phone, json.dumps(note_ids), iso(expires)),
+            )
+        return token
+
+    def get_download_link(self, token: str) -> dict | None:
+        row = self._exec("SELECT * FROM download_links WHERE token = ?", (token,)).fetchone()
+        if not row or parse_iso(row["expires_at"]) < utcnow():
+            return None
+        return {"phone": row["phone"], "note_ids": json.loads(row["note_ids"])}
 
     def get_note(self, phone: str, note_id: int) -> dict | None:
         row = self._exec("SELECT * FROM notes WHERE id = ? AND phone = ?", (note_id, phone)).fetchone()

@@ -72,6 +72,7 @@ def build_bot(settings: Settings) -> VividBot:
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
         trial_days=settings.trial_days,
+        public_base_url=settings.public_base_url,
         sms_schedule_minutes=settings.sms_schedule_minutes,
         nudge_first_minutes=settings.nudge_first_minutes,
         nudge_interval_minutes=settings.nudge_interval_minutes,
@@ -144,6 +145,23 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     def qr_png():
         return app.response_class(site.whatsapp_qr("png"), mimetype="image/png",
                                   headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.get("/d/<token>")
+    def download_pdf(token: str):
+        """Private, expiring link to a subscriber's sticky-notes PDF. Opening it in the phone's browser
+        saves the file to the Downloads folder."""
+        if request.headers.get("User-Agent", "").startswith(("WhatsApp", "facebookexternalhit")):
+            return "", 204  # link-preview robots: don't build the PDF for them
+        found = bot.pdf_for_download_link(token)
+        if not found:
+            return ("<h1>This download link has expired</h1><p>Send <b>download notes</b> to "
+                    f"{BOT_NAME} on WhatsApp for a new one.</p>"), 404
+        filename, pdf = found
+        return app.response_class(pdf, mimetype="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+            "X-Robots-Tag": "noindex",
+        })
 
     @app.get("/favicon.ico")
     def favicon():
