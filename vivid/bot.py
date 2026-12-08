@@ -53,25 +53,36 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
-DOWNLOAD_WORDS = {"download", "pdf", "export", "save", "print"}
+GALLERY_HINT = ("🖼️ To save to your gallery: tap the picture, then ⋮ → *Save* (Android) "
+                "or the share button → *Save Image* (iPhone).")
+ACTION_WORDS = {"download", "export", "save", "print"}
+PDF_WORDS = {"pdf"}
+IMAGE_WORDS = {"gallery", "image", "images", "picture", "pictures", "photo", "photos", "png", "jpg"}
+DOWNLOAD_FILLER = {"note", "notes", "sticky", "my", "all", "the", "as", "a", "an", "of", "it", "me", "file",
+                   "to", "in", "into", "phone"}
 
 
-def parse_download(command: str) -> tuple[bool, int | None]:
+def parse_download(command: str) -> tuple[bool, int | None, str | None]:
     """Understands short download requests, however they're typed: "download note 3", "Download note #3.",
-    "download sticky note 3", "pdf 3", "download notes", "download all my notes", "download", "pdf".
-    Returns (is_download_request, note_number or None for all notes)."""
+    "download sticky note 3", "pdf 3", "save note 3 to gallery", "download notes", "download", "pdf".
+    Returns (is_download_request, note_number or None for all notes, "pdf" | "image" | None if not said)."""
     words = re.sub(r"[^\w\s]", " ", command.lower()).split()
-    if not words or len(words) > 6 or not DOWNLOAD_WORDS & set(words):
-        return False, None
-    if words[0] not in DOWNLOAD_WORDS and words[-1] not in DOWNLOAD_WORDS:
-        return False, None       # e.g. a longer sentence that only mentions "save" somewhere
-    rest = [w for w in words if w not in DOWNLOAD_WORDS]
+    triggers = ACTION_WORDS | PDF_WORDS | IMAGE_WORDS
+    if not words or len(words) > 7 or (words[0] not in triggers and words[-1] not in triggers):
+        return False, None, None  # e.g. a longer sentence that only mentions "save" somewhere
+    present = set(words)
+    rest = [w for w in words if w not in triggers]
+    if {w for w in rest if not w.isdigit()} - DOWNLOAD_FILLER:
+        return False, None, None  # "save my number 024...", "save the date: wedding..." aren't downloads
+    about_notes = bool({"note", "notes", "sticky"} & present)
+    has_format = bool((PDF_WORDS | IMAGE_WORDS) & present)
+    if not (PDF_WORDS & present or "download" in present or "export" in present or about_notes or has_format):
+        return False, None, None  # a bare "save" or "print"
+    if not (ACTION_WORDS & present or PDF_WORDS & present or about_notes):
+        return False, None, None  # a bare "picture" or "gallery"
+    fmt = "pdf" if PDF_WORDS & present or "print" in present else "image" if IMAGE_WORDS & present else None
     numbers = [int(w) for w in rest if w.isdigit()]
-    others = set(rest) - {"note", "notes", "sticky", "my", "all", "the", "as", "a", "of", "it", "me", "file"}
-    others = {w for w in others if not w.isdigit()}
-    if others or ("save" in words and not ({"note", "notes"} & set(words))):
-        return False, None       # "save my number", "save the date..." are not download requests
-    return True, (numbers[0] if numbers else None)
+    return True, (numbers[0] if numbers else None), fmt
 
 
 def fmt_time(dt: datetime) -> str:
@@ -254,22 +265,11 @@ class VividBot:
         if match := DELETE_NOTE_RE.match(command):
             self._delete_note(phone, int(match.group(1)))
             return
-        is_download, note_number = parse_download(command)
+        is_download, note_number, fmt = parse_download(command)
         if is_download:
-            log.info("Notes PDF requested (%s)", f"note {note_number}" if note_number else "all notes")
-            if note_number:
-                note = self.db.get_note(phone, note_number)
-                if note:
-                    self._send_notes_pdf(phone, [note])
-                else:
-                    self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
-                return
-            notes = list(reversed(self.db.list_notes(phone, limit=500)))
-            if notes:
-                self._send_notes_pdf(phone, notes)
-            else:
-                self.say(phone, "You have no sticky notes yet. Send me anything you want to keep and I'll "
-                                "save it as a sticky note.")
+            log.info("Notes download requested (%s, %s)", f"note {note_number}" if note_number else "all notes",
+                     fmt or "asking which format")
+            self._download_notes(phone, note_number, fmt)
             return
         if match := CANCEL_RE.match(command):
             ok = self.db.cancel_reminder(phone, int(match.group(1)))
@@ -310,6 +310,11 @@ class VividBot:
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
+        if action == "dl":  # "dl:image:3", "dl:pdf:all" from the download question
+            fmt, _, target = raw_id.partition(":")
+            self._download_notes(phone, int(target) if target.isdigit() else None,
+                                 "pdf" if fmt == "pdf" else "image")
+            return
         if not raw_id.isdigit():
             self._deliver_awaiting(phone, voice_only=True)
             return
@@ -379,7 +384,8 @@ class VividBot:
         caption = f"📌 Saved as sticky note #{note_id}."
         if due:
             caption += f"\n🔔 I'll remind you on {fmt_time(due.astimezone(self.tz))} (reminder #{reminder_id})."
-        caption += f"\nReply *notes* to see all your notes, or *download note {note_id}* for a PDF."
+        caption += (f"\nReply *notes* to see all your notes, or *download note {note_id}* to save it "
+                    "to your gallery or as a PDF.")
         self._send_note(phone, self.db.get_note(phone, note_id), caption)
 
     def _note_times(self, note: dict) -> tuple[datetime, datetime | None]:
@@ -405,6 +411,38 @@ class VividBot:
             if reminder_at:
                 lines.append(f"🔔 Reminder {when_text(reminder_at)}")
             self.say(phone, "\n".join(lines) + (f"\n\n{caption}" if caption else ""))
+
+    def _download_notes(self, phone: str, note_number: int | None, fmt: str | None) -> None:
+        """Download one note (note_number) or all notes, as gallery pictures or a PDF. When the person
+        didn't say which, ask with two buttons."""
+        if note_number:
+            note = self.db.get_note(phone, note_number)
+            if not note:
+                self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
+                return
+            notes = [note]
+        else:
+            notes = list(reversed(self.db.list_notes(phone, limit=500)))
+            if not notes:
+                self.say(phone, "You have no sticky notes yet. Send me anything you want to keep and I'll "
+                                "save it as a sticky note.")
+                return
+        target = str(note_number) if note_number else "all"
+        if fmt is None:
+            what = f"sticky note #{note_number}" if note_number else f"all your sticky notes ({len(notes)})"
+            self.wa.send_buttons(phone, f"⬇️ How would you like to save {what}?",
+                                 [(f"dl:image:{target}", "🖼️ Save to gallery"), (f"dl:pdf:{target}", "📄 Save as PDF")])
+        elif fmt == "pdf":
+            self._send_notes_pdf(phone, notes)
+        else:
+            self._send_notes_pictures(phone, notes)
+
+    def _send_notes_pictures(self, phone: str, notes: list[dict]) -> None:
+        """Sends notes as pictures to save in the phone's gallery (photos)."""
+        notes = notes[-20:]  # a sensible batch; older ones are in the PDF
+        for i, note in enumerate(notes):
+            last = i == len(notes) - 1
+            self._send_note(phone, note, GALLERY_HINT if last else "")
 
     def _send_notes_pdf(self, phone: str, notes: list[dict]) -> None:
         """Sends sticky notes as one PDF file the person can download, keep and print."""
@@ -439,8 +477,8 @@ class VividBot:
             lines.append(f"#{n['id']} · {n['title']} · {saved:%d %b}{bell}")
         if total > len(notes):
             lines.append(f"…and {total - len(notes)} older")
-        lines.append("\nReply *note <number>* to open one, *download note <number>* for a PDF, "
-                     "*download notes* for all of them in one PDF, or *delete note <number>* to remove one.")
+        lines.append("\nReply *note <number>* to open one, *download note <number>* to save it (gallery or PDF), "
+                     "*download notes* to save them all, or *delete note <number>* to remove one.")
         self.say(phone, "\n".join(lines))
 
     def _delete_note(self, phone: str, note_id: int) -> None:

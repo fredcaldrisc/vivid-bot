@@ -875,10 +875,10 @@ def test_notes_can_be_downloaded_as_pdf(env):
     bot.extend_subscription(PHONE)
     webhook(client, text_msg("note: truck plates GR-1234-22"))
     webhook(client, text_msg("note: board meeting friday 10am"))
-    webhook(client, text_msg("download note 1"))
+    webhook(client, text_msg("download note 1 as pdf"))
     kind, _, caption, filename = wa.sent[-1]
     assert kind == "document" and filename == "VIVID sticky note 1.pdf" and "#1" in caption
-    webhook(client, text_msg("Download notes"))
+    webhook(client, text_msg("Download notes pdf"))
     kind, _, caption, filename = wa.sent[-1]
     assert kind == "document" and filename.startswith("VIVID sticky notes") and "(2)" in caption
     import re as _re
@@ -891,24 +891,40 @@ def test_notes_can_be_downloaded_as_pdf(env):
 def test_download_requests_understood_however_typed():
     from vivid.bot import parse_download
     for text, expected in [
-        ("download note 3", (True, 3)), ("Download note #3.", (True, 3)), ("download sticky note 3", (True, 3)),
-        ("pdf 3", (True, 3)), ("note 3 pdf", (True, 3)), ("download note", (True, None)),
-        ("download notes", (True, None)), ("Download all my notes!", (True, None)), ("download", (True, None)),
-        ("pdf", (True, None)), ("save notes", (True, None)), ("download my notes as pdf", (True, None)),
+        ("download note 3", (True, 3, None)), ("Download note #3.", (True, 3, None)),
+        ("download sticky note 3", (True, 3, None)), ("pdf 3", (True, 3, "pdf")), ("note 3 pdf", (True, 3, "pdf")),
+        ("download note", (True, None, None)), ("download notes", (True, None, None)),
+        ("Download all my notes!", (True, None, None)), ("download", (True, None, None)),
+        ("pdf", (True, None, "pdf")), ("save notes", (True, None, None)),
+        ("download my notes as pdf", (True, None, "pdf")), ("save note 3 to gallery", (True, 3, "image")),
+        ("save to gallery", (True, None, "image")), ("download note 2 as picture", (True, 2, "image")),
+        ("print note 4", (True, 4, "pdf")),
     ]:
         assert parse_download(" ".join(text.lower().split())) == expected, text
     for text in ["save my number 0244123456", "remind me to download the report at 3pm",
-                 "save the date: wedding on 12 december", "print the invoices for Kofi tomorrow", "save"]:
+                 "save the date: wedding on 12 december", "print the invoices for Kofi tomorrow", "save",
+                 "picture", "print"]:
         assert parse_download(text.lower())[0] is False, text
 
 
-def test_download_note_without_number_sends_all_notes(env):
+def test_download_asks_gallery_or_pdf_then_sends_it(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE)
     webhook(client, text_msg("note: truck plates GR-1234-22"))
     webhook(client, text_msg("Download note"))
-    assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".pdf")
+    kind, _, text, buttons = wa.sent[-1]
+    assert kind == "buttons" and "How would you like to save" in text
+    assert [b[0] for b in buttons] == ["dl:image:all", "dl:pdf:all"]
     assert bot.db.count_notes(PHONE) == 1          # the request was not saved as another note
+
+    tap = lambda bid: webhook(client, {"from": PHONE, "id": f"wamid.{bid}", "type": "interactive",
+                                       "interactive": {"type": "button_reply", "button_reply": {"id": bid, "title": "x"}}})
+    tap("dl:image:all")
+    assert wa.sent[-1][0] == "image" and "gallery" in wa.sent[-1][2]
+    tap("dl:pdf:1")
+    assert wa.sent[-1][0] == "document" and wa.sent[-1][3] == "VIVID sticky note 1.pdf"
+    webhook(client, text_msg("save note 1 to gallery"))   # format already said: no question
+    assert wa.sent[-1][0] == "image"
 
 
 def test_sticky_notes_take_turns_through_colours():
