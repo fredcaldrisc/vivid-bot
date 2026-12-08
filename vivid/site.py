@@ -79,12 +79,17 @@ def _plans_summary(plans: dict, premium_enabled: bool) -> str:
             f"{pre.price_text} for {pre.days} days with SMS backup")
 
 
-def home_page(plans: dict, premium_enabled: bool = True) -> str:
+def _trial_text(trial_days: int) -> str:
+    return f"Try it free for {trial_days} days. No payment needed to start." if trial_days > 0 else ""
+
+
+def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
+    trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
     hero = f"""<section class="hero"><div class="wrap">
   <img src="/logo-256.png" alt="{BOT_NAME} logo" width="160" height="160">
   <h1>Never forget <span class="grad">what matters</span>.</h1>
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
-  {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>
+  {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}
 </div></section>"""
     features = FEATURES[:5] + [SMS_FEATURE] + FEATURES[5:]
     cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{d}</p></li>' for t, d in features)
@@ -102,17 +107,21 @@ def home_page(plans: dict, premium_enabled: bool = True) -> str:
 </div>
 
 <h2>Simple pricing</h2>
-<p>{_plans_summary(plans, premium_enabled)}. Pay with mobile money or card. <a href="/pricing">See pricing</a>.</p>
+<p>{_trial_text(trial_days) + " Then " if trial_days > 0 else ""}{_plans_summary(plans, premium_enabled)}.
+Pay with mobile money or card. <a href="/pricing">See pricing</a>.</p>
 {_cta()}"""
     return layout(f"{PRODUCT_NAME} on WhatsApp", main, hero)
 
 
-def how_it_works_page() -> str:
+def how_it_works_page(trial_days: int = 0) -> str:
+    new_here = (f"New here? Your first <b>{trial_days} days are free</b>, with no payment needed. After that, "
+                f"{BOT_NAME} sends you a link to subscribe with mobile money or card."
+                if trial_days > 0 else
+                f"New here? {BOT_NAME} sends you a link to subscribe with mobile money or card.")
     main = f"""<h1>How it works</h1>
 <p class="muted">Four steps, all inside WhatsApp.</p>
 <ol class="steps">
-  <li><b>Say hi.</b> Open WhatsApp and message {BOT_NAME}. New here? {BOT_NAME} sends you a link to subscribe
-      with mobile money or card.</li>
+  <li><b>Say hi.</b> Open WhatsApp and message {BOT_NAME}. {new_here}</li>
   <li><b>Tell {BOT_NAME} what, when and who.</b> Type it or send a voice note, in English or Twi.<br>
       <i>“Remind me to call driver Kwame on Friday 1pm.”</i></li>
   <li><b>Add the vivid description.</b> {BOT_NAME} asks for the details: what exactly to say, bring or do.
@@ -151,12 +160,16 @@ def _plan_card(plan, number: int) -> str:
 </div>"""
 
 
-def pricing_page(plans: dict, premium_enabled: bool = True) -> str:
+def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
     std, pre = plans["standard"], plans["premium"]
+    trial = (f'<p class="trial-box">🎁 <b>{trial_days}-day free trial.</b> Message {BOT_NAME} on WhatsApp and '
+             f"start straight away. No payment, no card. Subscribe when the trial ends.</p>"
+             if trial_days > 0 else "")
     if not premium_enabled:
         premium_items = "\n".join(f"    <li>{escape(f)}</li>" for f in pre.features)
         main = f"""<h1>Pricing</h1>
 <p class="muted">No app, no contract.</p>
+{trial}
 <style>
   .premium-info {{ margin-top: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 18px;
                   padding: .9rem 1.2rem; }}
@@ -179,6 +192,7 @@ with mobile money or card, and confirms on WhatsApp as soon as the payment goes 
         return layout("Pricing", main)
     main = f"""<h1>Pricing</h1>
 <p class="muted">Two simple plans. No app, no contract.</p>
+{trial}
 <div class="cards">
 {_plan_card(std, 1)}
 {_plan_card(pre, 2)}

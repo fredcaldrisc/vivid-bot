@@ -12,7 +12,7 @@ from app import create_app
 from vivid.ai import Understanding
 from vivid.bot import VividBot
 from vivid.config import Settings
-from vivid.db import Database, iso, utcnow
+from vivid.db import Database, iso, parse_iso, utcnow
 from vivid.payments import Paystack
 
 PHONE = "233241234567"
@@ -175,6 +175,7 @@ def test_health_and_meta_verification(env):
 
 def test_unsubscribed_user_is_asked_to_subscribe(env, monkeypatch):
     client, bot, wa = env
+    bot.trial_days = 0  # free trial switched off
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))
     menu = wa.last_text()
@@ -464,7 +465,7 @@ def test_owner_numbers_have_access_without_subscription(tmp_path):
     bot = VividBot(
         db=Database(str(tmp_path / "owner.db")), whatsapp=wa, ai=FakeAI(), transcriber=FakeASR(),
         payments=Paystack("sk_test_secret"), audio_dir=str(tmp_path / "audio"),
-        owner_numbers={PHONE},
+        owner_numbers={PHONE}, trial_days=0,
     )
     bot.handle_message(text_msg("status"))
     assert "owner access" in wa.last_text() and "Premium" in wa.last_text()
@@ -670,12 +671,61 @@ def test_admin_can_grant_premium(env):
     assert bad.status_code == 400
 
 
+def test_new_number_gets_free_trial_once(env, monkeypatch):
+    client, bot, wa = env
+    monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
+    webhook(client, text_msg("hi"))
+    assert "7-day free trial" in wa.last_text() and "No payment needed" in wa.last_text()
+    user = bot.db.get_user(PHONE)
+    assert bot.is_subscribed(user) and bot.on_trial(user)
+    until = parse_iso(user["subscribed_until"])
+    assert timedelta(days=6, hours=23) < until - utcnow() <= timedelta(days=7)
+
+    webhook(client, text_msg("Remind me to call mom at 6:30pm"))   # works during the trial
+    assert "vivid description" in wa.last_text()
+    webhook(client, text_msg("cancel"))
+    webhook(client, text_msg("status"))
+    assert "free trial" in wa.last_text() and "Reply *1*" in wa.last_text()
+    webhook(client, text_msg("1"))                                   # can subscribe early
+    assert "https://pay.example/standard" in wa.last_text()
+
+    # Trial over: asked to subscribe, with a trial-ended message.
+    bot.db._exec("UPDATE users SET subscribed_until = ?", (iso(utcnow() - timedelta(minutes=1)),))
+    webhook(client, text_msg("hello again"))
+    assert "free trial" in wa.last_text() and "has ended" in wa.last_text() and "Standard" in wa.last_text()
+
+    # Deleting data doesn't give a second trial.
+    webhook(client, text_msg("delete my data"))
+    webhook(client, text_msg("DELETE ALL"))
+    webhook(client, text_msg("hi"))
+    assert "free trial" not in wa.last_text() and "Standard" in wa.last_text()
+    assert not bot.is_subscribed(bot.db.get_user(PHONE))
+
+
+def test_first_message_can_be_a_reminder_during_trial(env):
+    client, bot, wa = env
+    webhook(client, text_msg("Remind me to call mom at 6:30pm"))
+    texts = [m[2] for m in wa.sent if m[0] in ("text", "buttons")]
+    assert "7-day free trial" in texts[-2] and "vivid description" in texts[-1]
+
+
+def test_paying_during_trial_keeps_remaining_days(env):
+    client, bot, wa = env
+    webhook(client, text_msg("hi"))
+    trial_end = parse_iso(bot.db.get_user(PHONE)["subscribed_until"])
+    bot.db.add_payment("ref-1", PHONE, "standard")
+    assert bot.confirm_payment("ref-1")
+    user = bot.db.get_user(PHONE)
+    assert user["plan"] == "standard" and not bot.on_trial(user)
+    assert parse_iso(user["subscribed_until"]) - trial_end == timedelta(days=20)
+
+
 def test_launch_mode_offers_standard_only(tmp_path, monkeypatch):
     wa = FakeWhatsApp()
     bot = VividBot(
         db=Database(str(tmp_path / "launch.db")), whatsapp=wa, ai=FakeAI(), transcriber=FakeASR(),
         payments=Paystack("sk_test_secret"), sms=FakeSMS(), audio_dir=str(tmp_path / "audio"),
-        premium_enabled=False,
+        premium_enabled=False, trial_days=0,
     )
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
     bot.handle_message(text_msg("hi"))

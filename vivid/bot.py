@@ -28,6 +28,8 @@ from .ai import AIError, ReminderAI
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
+
+TRIAL = "trial"  # stored as the user's plan during the free trial; gets Standard features
 from .sms import ArkeselSMS
 from .speech import Transcriber
 from .stickynote import render_sticky_note, when_text
@@ -79,6 +81,7 @@ class VividBot:
         missed_after_minutes: int = 120,
         owner_numbers: frozenset | set | tuple = (),
         premium_enabled: bool = True,
+        trial_days: int = 7,
     ):
         self.db = db
         self.wa = whatsapp
@@ -98,6 +101,7 @@ class VividBot:
         self.missed_after = timedelta(minutes=missed_after_minutes)
         self.owner_numbers = frozenset(owner_numbers)
         self.premium_enabled = premium_enabled
+        self.trial_days = trial_days
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
 
     # ------------------------------------------------------------------ inbound
@@ -164,6 +168,12 @@ class VividBot:
             )
             return
 
+        if not self.is_subscribed(user) and self._start_trial(phone, user):
+            user = self.db.get_user(phone)
+            if command in HELP_WORDS or kind not in ("text", "audio"):
+                return  # the welcome already explains what to do
+            # Otherwise carry on: their first message may already be a reminder.
+
         if not self.is_subscribed(user):
             choice = parse_choice(command)
             if choice == PREMIUM and not self.premium_enabled:
@@ -171,12 +181,19 @@ class VividBot:
             elif choice:
                 self._send_checkout(phone, choice)
             else:
-                self._send_subscribe(phone, first_time=user["subscribed_until"] is None)
+                self._send_subscribe(phone, first_time=user["subscribed_until"] is None,
+                                     trial_ended=user.get("plan") == TRIAL)
             return
 
         if kind not in ("text", "audio"):
             self.say(phone, "I can only read text messages and voice notes. 🙏")
             return
+
+        if self.on_trial(user):
+            choice = parse_choice(command)
+            if choice == STANDARD or (choice == PREMIUM and self.premium_enabled):
+                self._send_checkout(phone, choice)
+                return
 
         if command in SUBSCRIBE_WORDS:
             if phone in self.owner_numbers:
@@ -184,6 +201,11 @@ class VividBot:
                 return
             plan = self.plans[self.plan_of(user)]
             until = parse_iso(user["subscribed_until"]).astimezone(self.tz)
+            if self.on_trial(user):
+                self.say(phone, f"🎁 You're on the *free trial* until {fmt_time(until)}.\n\n"
+                                f"Reply *1* to subscribe to *{plan.name}* now ({plan.price_text} for {plan.days} days). "
+                                "Your remaining trial days are added on top.")
+                return
             upsell = ""
             if plan.key == STANDARD and self.premium_enabled:
                 premium = self.plans[PREMIUM]
@@ -636,6 +658,29 @@ class VividBot:
         self.db.set_subscribed_until(phone, until, plan)
         return until
 
+    def on_trial(self, user: dict) -> bool:
+        return user.get("plan") == TRIAL and user.get("phone") not in self.owner_numbers
+
+    def _start_trial(self, phone: str, user: dict) -> bool:
+        """Gives a brand-new number its free trial (once per number, ever) and welcomes them."""
+        if self.trial_days <= 0 or user.get("subscribed_until") or not self.db.claim_trial(phone):
+            return False
+        until = utcnow() + timedelta(days=self.trial_days)
+        self.db.set_subscribed_until(phone, until, TRIAL)
+        name = user.get("name")
+        hello = f"👋 Hi {name.split()[0]}! Welcome to *{BOT_NAME}*." if name else f"👋 Welcome to *{BOT_NAME}*!"
+        self.say(
+            phone,
+            f"{hello} I remind you of your plans at exactly the right time, in English or Twi, "
+            "by text or voice note.\n\n"
+            f"🎁 Your *{self.trial_days}-day free trial* has started (until {fmt_time(until.astimezone(self.tz))}). "
+            "No payment needed.\n\n"
+            "Try it now: tell me *what*, *when* and *who*, by text or voice note:\n"
+            "   _Remind me to call mom at 6:30pm_\n\n"
+            "Send *help* any time to see everything I can do.",
+        )
+        return True
+
     def _premium_line(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
         more = f" for {pre.days - std.days} more days" if pre.days > std.days else ""
@@ -669,13 +714,15 @@ class VividBot:
             "Reply *1* or *2* to get your payment link (mobile money or card)."
         )
 
-    def _send_subscribe(self, phone: str, first_time: bool) -> None:
-        intro = (
-            f"👋 Welcome to *{BOT_NAME}*! I remind you of your plans at exactly the right time, "
-            "in English or Twi, by text or voice note."
-            if first_time
-            else f"Your *{PRODUCT_NAME}* subscription has expired."
-        )
+    def _send_subscribe(self, phone: str, first_time: bool, trial_ended: bool = False) -> None:
+        if first_time:
+            intro = (f"👋 Welcome to *{BOT_NAME}*! I remind you of your plans at exactly the right time, "
+                     "in English or Twi, by text or voice note.")
+        elif trial_ended:
+            intro = (f"🎁 Your free trial of *{PRODUCT_NAME}* has ended. I hope I helped! "
+                     "Subscribe to keep your reminders coming.")
+        else:
+            intro = f"Your *{PRODUCT_NAME}* subscription has expired."
         heading = f"Choose a {PRODUCT_NAME} plan:" if self.premium_enabled else f"Subscribe to {PRODUCT_NAME}:"
         self.say(phone, f"{intro}\n\n{heading}\n{self._plan_menu()}")
 

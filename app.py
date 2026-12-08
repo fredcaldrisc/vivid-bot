@@ -71,6 +71,7 @@ def build_bot(settings: Settings) -> VividBot:
         sms=ArkeselSMS(settings.arkesel_api_key, settings.sms_sender),
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
+        trial_days=settings.trial_days,
         sms_schedule_minutes=settings.sms_schedule_minutes,
         nudge_first_minutes=settings.nudge_first_minutes,
         nudge_interval_minutes=settings.nudge_interval_minutes,
@@ -117,15 +118,15 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     # Public website. Prices and lengths come from STANDARD_/PREMIUM_PRICE_PESEWAS and STANDARD_/PREMIUM_DAYS.
     @app.get("/")
     def home():
-        return site.home_page(settings.plans, settings.premium_enabled)
+        return site.home_page(settings.plans, settings.premium_enabled, settings.trial_days)
 
     @app.get("/how-it-works")
     def how_it_works():
-        return site.how_it_works_page()
+        return site.how_it_works_page(settings.trial_days)
 
     @app.get("/pricing")
     def pricing():
-        return site.pricing_page(settings.plans, settings.premium_enabled)
+        return site.pricing_page(settings.plans, settings.premium_enabled, settings.trial_days)
 
     @app.get("/logo.png")
     @app.get("/logo-<size>.png")

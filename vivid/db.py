@@ -4,6 +4,7 @@ Fine for one server with a persistent disk. Move to Postgres (e.g. Supabase)
 before running more than one instance.
 """
 
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -54,6 +55,10 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notes_phone ON notes(phone, id);
+CREATE TABLE IF NOT EXISTS trial_claims (
+    phone_hash TEXT PRIMARY KEY,         -- one-way code of the number: one free trial per number,
+    claimed_at TEXT NOT NULL             -- kept after "delete my data" so the trial can't be repeated
+);
 CREATE TABLE IF NOT EXISTS payments (
     reference TEXT PRIMARY KEY,
     phone TEXT NOT NULL,
@@ -147,6 +152,14 @@ class Database:
             "UPDATE users SET state = ?, draft = ? WHERE phone = ?",
             (state, json.dumps(draft) if draft is not None else None, phone),
         )
+
+    def claim_trial(self, phone: str) -> bool:
+        """True the first time a number claims its free trial; False ever after."""
+        phone_hash = hashlib.sha256(f"vivid-trial:{phone}".encode()).hexdigest()
+        cur = self._exec(
+            "INSERT OR IGNORE INTO trial_claims (phone_hash, claimed_at) VALUES (?, ?)", (phone_hash, iso(utcnow()))
+        )
+        return cur.rowcount == 1
 
     def set_subscribed_until(self, phone: str, until: datetime, plan: str | None = None) -> None:
         self.get_or_create_user(phone)

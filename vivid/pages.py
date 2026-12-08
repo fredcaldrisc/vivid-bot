@@ -60,6 +60,9 @@ CSS = """
   .btn-ghost { color: inherit; border: 1px solid var(--line); margin-left: 8px; }
   .hero .btn-ghost { border-color: #444; color: #fff; }
   .hero .btn { margin-top: 8px; }
+  .hero .trial { font-size: 1rem; color: #ffd76a; margin-top: 1rem; }
+  .trial-box { background: var(--card); border: 1px solid var(--line); border-left: 4px solid #ff8a00;
+               border-radius: 12px; padding: 12px 16px; }
   .cards { display: grid; grid-template-columns: 1fr; gap: 12px; padding: 0; list-style: none; }
   @media (min-width: 620px) { .cards { grid-template-columns: 1fr 1fr; } .hero h1 { font-size: 2.4rem; } }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
@@ -162,7 +165,9 @@ accounting records.</p>
 
 <h2>Deleting your data</h2>
 <p>Send <b>delete my data</b> to {BOT_NAME} on WhatsApp and confirm with <b>DELETE ALL</b>. This removes your
-profile, all reminders and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.</p>
+profile, all reminders and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.
+We keep only a scrambled code made from your number, used for one thing: making sure the free trial is
+used once per number.</p>
 
 <h2>Contact</h2>
 <p>For any privacy question, {_contact_line()}.</p>
