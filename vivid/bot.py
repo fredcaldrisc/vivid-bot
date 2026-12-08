@@ -53,7 +53,6 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
-DOWNLOAD_LINK_HOURS = 24
 GALLERY_HINT = ("🖼️ To save to your gallery: tap the picture, then ⋮ → *Save* (Android) "
                 "or the share button → *Save Image* (iPhone).")
 ACTION_WORDS = {"download", "export", "save", "print"}
@@ -113,7 +112,6 @@ class VividBot:
         owner_numbers: frozenset | set | tuple = (),
         premium_enabled: bool = True,
         trial_days: int = 7,
-        public_base_url: str = "",
     ):
         self.db = db
         self.wa = whatsapp
@@ -134,7 +132,6 @@ class VividBot:
         self.owner_numbers = frozenset(owner_numbers)
         self.premium_enabled = premium_enabled
         self.trial_days = trial_days
-        self.public_base_url = public_base_url.strip().rstrip("/")
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
 
     # ------------------------------------------------------------------ inbound
@@ -459,28 +456,12 @@ class VividBot:
             filename = f"VIVID sticky notes {self.now_local():%Y-%m-%d}.pdf"
         return filename, notes_pdf(pages)
 
-    def pdf_for_download_link(self, token: str) -> tuple[str, bytes] | None:
-        """Builds the PDF behind a private download link, or None if the link is unknown or expired."""
-        link = self.db.get_download_link(token)
-        if not link:
-            return None
-        notes = [n for n in (self.db.get_note(link["phone"], i) for i in link["note_ids"]) if n]
-        return self.notes_pdf_file(notes) if notes else None
-
     def _send_notes_pdf(self, phone: str, notes: list[dict]) -> None:
-        """Sends sticky notes as one PDF file, plus a private link that saves it straight into the
-        phone's Downloads folder (WhatsApp itself keeps received files in its own folder)."""
+        """Sends sticky notes as one PDF file, straight into the chat, ready to save."""
         try:
             filename, pdf = self.notes_pdf_file(notes)
             what = f"Sticky note #{notes[0]['id']}" if len(notes) == 1 else f"All your sticky notes ({len(notes)})"
-            caption = f"📄 {what}"
-            if self.public_base_url:
-                token = self.db.add_download_link(phone, [n["id"] for n in notes], DOWNLOAD_LINK_HOURS)
-                caption += (f"\n\n⬇️ *Save to your phone's Downloads:* tap this link\n"
-                            f"{self.public_base_url}/d/{token}\n"
-                            f"_(private link, works for {DOWNLOAD_LINK_HOURS} hours)_")
-            else:
-                caption += ": tap to open, then save or share it."
+            caption = f"📄 {what}. Tap it to open; save or share it from there."
             media_id = self.wa.upload_media(pdf, "application/pdf", filename=filename)
             self.wa.send_document(phone, media_id, filename, caption)
         except Exception:
