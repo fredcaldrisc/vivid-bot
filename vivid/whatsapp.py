@@ -53,6 +53,13 @@ class WhatsApp:
             image["caption"] = caption[:1024]
         return self._send({"to": to, "type": "image", "image": image})
 
+    def send_document(self, to: str, media_id: str, filename: str, caption: str = "") -> str | None:
+        """A file the person can download and save (e.g. a PDF)."""
+        document = {"id": media_id, "filename": filename}
+        if caption:
+            document["caption"] = caption[:1024]
+        return self._send({"to": to, "type": "document", "document": document})
+
     def send_buttons(self, to: str, text: str, buttons: list[tuple[str, str]]) -> str | None:
         """Up to 3 reply buttons as (id, title); titles max 20 characters."""
         return self._send(

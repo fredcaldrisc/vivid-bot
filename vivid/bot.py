@@ -32,7 +32,7 @@ from .plans import PREMIUM, STANDARD, build_plans, parse_choice
 TRIAL = "trial"  # stored as the user's plan during the free trial; gets Standard features
 from .sms import ArkeselSMS
 from .speech import Transcriber
-from .stickynote import render_sticky_note, when_text
+from .stickynote import notes_pdf, render_sticky_note, render_sticky_note_pngs, sticky_note_pages, when_text
 from .whatsapp import WhatsApp
 
 log = logging.getLogger(__name__)
@@ -53,6 +53,8 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
+DOWNLOAD_NOTE_RE = re.compile(r"^(?:download|pdf|save)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
+DOWNLOAD_NOTES_WORDS = {"download notes", "download my notes", "download all notes", "pdf notes", "save notes"}
 
 
 def fmt_time(dt: datetime) -> str:
@@ -235,6 +237,20 @@ class VividBot:
         if match := DELETE_NOTE_RE.match(command):
             self._delete_note(phone, int(match.group(1)))
             return
+        if match := DOWNLOAD_NOTE_RE.match(command):
+            note = self.db.get_note(phone, int(match.group(1)))
+            if note:
+                self._send_notes_pdf(phone, [note])
+            else:
+                self.say(phone, "I couldn't find that note. Reply *notes* to see yours.")
+            return
+        if command in DOWNLOAD_NOTES_WORDS:
+            notes = list(reversed(self.db.list_notes(phone, limit=500)))
+            if notes:
+                self._send_notes_pdf(phone, notes)
+            else:
+                self.say(phone, "You have no sticky notes yet.")
+            return
         if match := CANCEL_RE.match(command):
             ok = self.db.cancel_reminder(phone, int(match.group(1)))
             self.say(phone, "🗑️ Reminder cancelled." if ok else "I couldn't find that upcoming reminder. Reply *list* to see them.")
@@ -343,26 +359,51 @@ class VividBot:
         caption = f"📌 Saved as sticky note #{note_id}."
         if due:
             caption += f"\n🔔 I'll remind you on {fmt_time(due.astimezone(self.tz))} (reminder #{reminder_id})."
-        caption += "\nReply *notes* to see all your notes."
+        caption += f"\nReply *notes* to see all your notes, or *download note {note_id}* for a PDF."
         self._send_note(phone, self.db.get_note(phone, note_id), caption)
 
-    def _send_note(self, phone: str, note: dict, caption: str = "") -> None:
-        """Sends a note as a sticky-note picture; falls back to a text card if the picture fails."""
+    def _note_times(self, note: dict) -> tuple[datetime, datetime | None]:
         reminder = self.db.get_reminder(note["reminder_id"]) if note.get("reminder_id") else None
         reminder_at = None
         if reminder and reminder["status"] != "cancelled":
             reminder_at = parse_iso(reminder["due_at"]).astimezone(self.tz)
-        saved_at = parse_iso(note["created_at"]).astimezone(self.tz)
+        return parse_iso(note["created_at"]).astimezone(self.tz), reminder_at
+
+    def _send_note(self, phone: str, note: dict, caption: str = "") -> None:
+        """Sends a note as sticky-note picture(s), however long: one picture for most notes, a few
+        numbered pages (1/3, 2/3...) for very long ones. Falls back to a text card if pictures fail."""
+        saved_at, reminder_at = self._note_times(note)
         try:
-            png = render_sticky_note(note["title"], note["body"], saved_at, reminder_at, note["id"])
-            media_id = self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}.png")
-            self.wa.send_image(phone, media_id, caption)
+            pages = render_sticky_note_pngs(note["title"], note["body"], saved_at, reminder_at, note["id"])
+            media_ids = [self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}-{i + 1}.png")
+                         for i, png in enumerate(pages)]
+            for i, media_id in enumerate(media_ids):
+                self.wa.send_image(phone, media_id, caption if i == len(media_ids) - 1 else "")
         except Exception:
             log.exception("Could not send sticky-note picture %s; sending text instead", note["id"])
             lines = [f"📌 *{note['title']}*", note["body"], "", f"🗓 Saved {when_text(saved_at)}"]
             if reminder_at:
                 lines.append(f"🔔 Reminder {when_text(reminder_at)}")
             self.say(phone, "\n".join(lines) + (f"\n\n{caption}" if caption else ""))
+
+    def _send_notes_pdf(self, phone: str, notes: list[dict]) -> None:
+        """Sends sticky notes as one PDF file the person can download, keep and print."""
+        try:
+            pages = []
+            for note in notes:
+                saved_at, reminder_at = self._note_times(note)
+                pages += sticky_note_pages(note["title"], note["body"], saved_at, reminder_at, note["id"])
+            if len(notes) == 1:
+                filename = f"VIVID sticky note {notes[0]['id']}.pdf"
+                caption = f"⬇️ Sticky note #{notes[0]['id']}: tap to open, then save or share it."
+            else:
+                filename = f"VIVID sticky notes {self.now_local():%Y-%m-%d}.pdf"
+                caption = f"⬇️ All your sticky notes ({len(notes)}): tap to open, then save or share."
+            media_id = self.wa.upload_media(notes_pdf(pages), "application/pdf", filename=filename)
+            self.wa.send_document(phone, media_id, filename, caption)
+        except Exception:
+            log.exception("Could not send notes PDF")
+            self.say(phone, "Sorry, I couldn't make the PDF just now. Please try again in a minute. 🙏")
 
     def _send_notes_list(self, phone: str) -> None:
         notes = self.db.list_notes(phone)
@@ -378,7 +419,8 @@ class VividBot:
             lines.append(f"#{n['id']} · {n['title']} · {saved:%d %b}{bell}")
         if total > len(notes):
             lines.append(f"…and {total - len(notes)} older")
-        lines.append("\nReply *note <number>* to open one, or *delete note <number>* to remove it.")
+        lines.append("\nReply *note <number>* to open one, *download note <number>* for a PDF, "
+                     "*download notes* for all of them in one PDF, or *delete note <number>* to remove one.")
         self.say(phone, "\n".join(lines))
 
     def _delete_note(self, phone: str, note_id: int) -> None:
@@ -859,7 +901,8 @@ class VividBot:
                if self.premium_enabled else "")
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
               "sticky note. If it mentions a date or time, I set the reminder for you too.\n\n"
-            + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *delete note 3* · *done* · "
+            + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
+              "*download notes* · *delete note 3* · *done* · "
               "*cancel 3* · *status* · "
             + ("*premium* · " if self.premium_enabled else "")
             + "*delete my data*",

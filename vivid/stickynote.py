@@ -59,70 +59,124 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
     return lines
 
 
-def render_sticky_note(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
-                       number: int | None = None) -> bytes:
-    """Returns PNG bytes of a sticky note showing the title, text, saved date/time and reminder time."""
-    img = Image.new("RGB", (SIZE, SIZE), BG)
+MAX_HEIGHT = 1920               # a long note grows to a phone-screen-tall page, then continues on the next
+MAX_PAGES = 12
+BODY_SIZE = 40                  # body text never shrinks below this, so it stays readable
+BODY_STEP = 56
+SHORT_BODY_SIZES = (44, 40)     # short notes may use a slightly bigger font
+
+
+def _png(img: Image.Image) -> bytes:
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def _draw_page(height: int, header: str, title_lines: list[str], title_font, body_lines: list[str], body_font,
+               step: int, footer_lines: list[tuple[str, str, tuple]]) -> Image.Image:
+    img = Image.new("RGB", (SIZE, height), BG)
+    note = (NOTE[0], NOTE[1], NOTE[2], height - 70)
 
     # Soft shadow, then the note itself.
-    shadow = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rectangle((NOTE[0] + 14, NOTE[1] + 22, NOTE[2] + 14, NOTE[3] + 22), fill=(0, 0, 0, 70))
-    img.paste(shadow.filter(ImageFilter.GaussianBlur(18)), (0, 0), shadow.filter(ImageFilter.GaussianBlur(18)))
+    shadow = Image.new("RGBA", (SIZE, height), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rectangle((note[0] + 14, note[1] + 22, note[2] + 14, note[3] + 22), fill=(0, 0, 0, 70))
+    blurred = shadow.filter(ImageFilter.GaussianBlur(18))
+    img.paste(blurred, (0, 0), blurred)
     draw = ImageDraw.Draw(img)
-    draw.rectangle(NOTE, fill=YELLOW)
-    draw.rectangle((NOTE[0], NOTE[1], NOTE[2], NOTE[1] + 18), fill=YELLOW_DARK)        # sticky strip
-    draw.rectangle((SIZE // 2 - 110, NOTE[1] - 28, SIZE // 2 + 110, NOTE[1] + 26), fill=(232, 224, 204))  # tape
+    draw.rectangle(note, fill=YELLOW)
+    draw.rectangle((note[0], note[1], note[2], note[1] + 18), fill=YELLOW_DARK)        # sticky strip
+    draw.rectangle((SIZE // 2 - 110, note[1] - 28, SIZE // 2 + 110, note[1] + 26), fill=(232, 224, 204))  # tape
 
-    left, right = NOTE[0] + PAD, NOTE[2] - PAD
-    width = right - left
-    y = NOTE[1] + 70
-
-    # Header: pin + number, and the VIVID mark.
+    left, right = note[0] + PAD, note[2] - PAD
+    y = note[1] + 70
     small = _font(BOLD, 30)
-    draw.text((left, y), f"STICKY NOTE{f'  #{number}' if number else ''}", font=small, fill=MUTED)
+    draw.text((left, y), header, font=small, fill=MUTED)
     draw.text((right, y), "VIVID", font=small, fill=ACCENT, anchor="ra")
     y += 62
-
-    # Title (bold, up to 2 lines).
-    title_font = _font(BOLD, 54)
-    for line in _wrap(title.strip() or "Note", title_font, width)[:2]:
+    for line in title_lines:
         draw.text((left, y), line, font=title_font, fill=INK)
-        y += 68
+        y += int(title_font.size * 1.26)
     y += 18
-
-    # Footer first, so the body knows how much room it has.
-    footer_font = _font(REGULAR, 32)
-    footer_bold = _font(BOLD, 32)
-    footer_lines = [("Saved", when_text(saved_at), MUTED)]
-    if reminder_at:
-        footer_lines.append(("Reminder", when_text(reminder_at), ACCENT))
-    footer_top = NOTE[3] - PAD - len(footer_lines) * 48
-    draw.line((left, footer_top - 26, right, footer_top - 26), fill=YELLOW_DARK, width=4)
-
-    # Body: shrink the text until it fits, cut it with … if it still doesn't.
-    room = footer_top - 50 - y
-    for size in (44, 40, 36, 32, 29, 26):
-        body_font = _font(REGULAR, size)
-        step = int(size * 1.38)
-        lines = _wrap(body.strip(), body_font, width)
-        if len(lines) * step <= room:
-            break
-    max_lines = max(1, room // step)
-    if len(lines) > max_lines:
-        lines = lines[:max_lines]
-        last = lines[-1]
-        while last and body_font.getlength(last + " …") > width:
-            last = last[:-1]
-        lines[-1] = last.rstrip() + " …"
-    for line in lines:
+    for line in body_lines:
         draw.text((left, y), line, font=body_font, fill=INK)
         y += step
 
+    footer_font, footer_bold = _font(REGULAR, 32), _font(BOLD, 32)
+    footer_top = note[3] - PAD - len(footer_lines) * 48
+    draw.line((left, footer_top - 26, right, footer_top - 26), fill=YELLOW_DARK, width=4)
     for i, (label, value, colour) in enumerate(footer_lines):
         fy = footer_top + i * 48
         draw.text((left, fy), label, font=footer_bold, fill=colour)
         draw.text((left + 190, fy), value, font=footer_font, fill=colour if label == "Reminder" else INK)
+    return img
 
+
+def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
+                      number: int | None = None) -> list[Image.Image]:
+    """Draws a note in full, however long. Short notes are a 1080×1080 square; longer ones grow
+    taller (up to a phone-screen height) and then continue on further pages marked 1/3, 2/3..."""
+    width = NOTE[2] - NOTE[0] - 2 * PAD
+    title_font = _font(BOLD, 54)
+    title_lines = _wrap(title.strip() or "Note", title_font, width)[:3]
+    footer = [("Saved", when_text(saved_at), MUTED)]
+    if reminder_at:
+        footer.append(("Reminder", when_text(reminder_at), ACCENT))
+
+    head_h = NOTE[1] + 70 + 62                        # top of the note to the end of the header line
+    title_h = len(title_lines) * int(54 * 1.26) + 18
+    cont_title_h = int(34 * 1.26) + 18                # "Title (continued)" on later pages
+    foot_h = PAD + len(footer) * 48 + 26 + 50 + 70    # footer block, gaps and the bottom margin
+
+    # A short note: try a bigger font and keep the classic square.
+    for size in SHORT_BODY_SIZES:
+        font, step = _font(REGULAR, size), int(size * 1.38)
+        lines = _wrap(body.strip(), font, width)
+        if head_h + title_h + len(lines) * step + foot_h <= SIZE:
+            header = f"STICKY NOTE{f'  #{number}' if number else ''}"
+            return [_draw_page(SIZE, header, title_lines, title_font, lines, font, step, footer)]
+
+    # A long note: fixed readable font, pages as tall as needed, nothing cut off.
+    font, step = _font(REGULAR, BODY_SIZE), BODY_STEP
+    lines = _wrap(body.strip(), font, width)
+    chunks: list[list[str]] = []
+    rest = lines
+    while rest and len(chunks) < MAX_PAGES:
+        top = head_h + (title_h if not chunks else cont_title_h)
+        fit = max(1, (MAX_HEIGHT - top - foot_h) // step)
+        chunks.append(rest[:fit])
+        rest = rest[fit:]
+    if rest:  # only past MAX_PAGES, far longer than one WhatsApp message (4,096 characters) can be
+        chunks[-1][-1] = chunks[-1][-1] + " …"
+
+    pages = []
+    cont_font = _font(BOLD, 34)
+    first_title = title_lines
+    cont_title = _wrap(f"{title_lines[0]} (continued)", cont_font, width)[:1]
+    for i, chunk in enumerate(chunks):
+        top = head_h + (title_h if i == 0 else cont_title_h)
+        height = max(SIZE, min(MAX_HEIGHT, top + len(chunk) * step + foot_h))
+        page_no = f"  ·  {i + 1}/{len(chunks)}" if len(chunks) > 1 else ""
+        header = f"STICKY NOTE{f'  #{number}' if number else ''}{page_no}"
+        pages.append(_draw_page(height, header, first_title if i == 0 else cont_title,
+                                title_font if i == 0 else cont_font, chunk, font, step, footer))
+    return pages
+
+
+def render_sticky_note_pngs(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
+                            number: int | None = None) -> list[bytes]:
+    """PNG bytes for each page of the note (usually just one)."""
+    return [_png(p) for p in sticky_note_pages(title, body, saved_at, reminder_at, number)]
+
+
+def render_sticky_note(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
+                       number: int | None = None) -> bytes:
+    """PNG bytes of the note's first page."""
+    return render_sticky_note_pngs(title, body, saved_at, reminder_at, number)[0]
+
+
+def notes_pdf(pages: list[Image.Image]) -> bytes:
+    """One downloadable PDF from sticky-note pages (one note or many)."""
     out = io.BytesIO()
-    img.save(out, format="PNG", optimize=True)
+    first, *rest = [p.convert("RGB") for p in pages]
+    first.save(out, format="PDF", save_all=True, append_images=rest, resolution=150)
     return out.getvalue()

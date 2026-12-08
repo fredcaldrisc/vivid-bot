@@ -19,6 +19,7 @@ A WhatsApp-only AI reminder bot. Subscribers buy **Vivid Reminders**; in chat, t
 Reminders always go to the subscriber. "Who" is the person the task involves, and it appears in the reminder text.
 
 Other commands: `list`, `done`, `done 3`, `cancel 3`, `status`, `help`, and `cancel` while a reminder is half-made.
+Sticky notes: `notes`, `note 3`, `download note 3` (PDF file), `download notes` (all notes in one PDF), `delete note 3`. Long notes are drawn in full: the picture grows taller, and very long notes continue on numbered pages (1/3, 2/3…).
 **Free trial:** every new number gets `TRIAL_DAYS` (default 7) free days of Standard on its first message, with no payment. It's one trial per number, even after `delete my data`; only a hashed code of the number is kept for this. During the trial, `status` shows the end date and *1* subscribes early (the remaining trial days are added on top). When it ends, VIVID says so and offers the plans.
 
 People whose trial or subscription has ended get a payment link instead.

@@ -54,11 +54,18 @@ class FakeWhatsApp:
             assert content[:8] == b"\x89PNG\r\n\x1a\n"
             self.images_uploaded = getattr(self, "images_uploaded", 0) + 1
             return "uploaded-image-1"
+        if mime == "application/pdf":
+            assert content[:5] == b"%PDF-"
+            self.pdfs = getattr(self, "pdfs", []) + [content]
+            return "uploaded-pdf-1"
         assert content == b"OggS-fake-voice"
         return "uploaded-media-1"
 
     def send_image(self, to, media_id, caption=""):
         return self._record("image", to, caption, media_id)
+
+    def send_document(self, to, media_id, filename, caption=""):
+        return self._record("document", to, caption, filename)
 
     def last_text(self):
         return [m for m in self.sent if m[0] in ("text", "buttons", "image")][-1][2]
@@ -834,6 +841,51 @@ def test_delete_my_data_also_removes_notes(env):
     webhook(client, text_msg("delete my data"))
     webhook(client, text_msg("DELETE ALL"))
     assert bot.db.count_notes(PHONE) == 0
+
+
+def test_long_note_is_drawn_in_full_on_taller_pages():
+    from datetime import datetime
+    from PIL import Image
+    import io as _io
+    from vivid.stickynote import BODY_SIZE, REGULAR, _font, _wrap, render_sticky_note_pngs
+    body = " ".join(f"word{i}" for i in range(700))     # ~4,000 characters: a maximum-length WhatsApp message
+    pages = render_sticky_note_pngs("Minutes of the board meeting", body, datetime(2026, 12, 8, 9, 0), None, 3)
+    sizes = [Image.open(_io.BytesIO(p)).size for p in pages]
+    assert len(pages) > 1 and all(w == 1080 and 1080 <= h <= 1920 for w, h in sizes)
+    # Every line of the text is on some page: nothing cut off.
+    width = 920 - 140
+    assert len(_wrap(body, _font(REGULAR, BODY_SIZE), width)) <= len(pages) * 40
+    short = render_sticky_note_pngs("Truck plates", "GR-1234-22", datetime(2026, 12, 8, 9, 0))
+    assert len(short) == 1 and Image.open(_io.BytesIO(short[0])).size == (1080, 1080)
+
+
+def test_long_note_sends_every_page(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    long_text = "note: " + " ".join(f"item{i}" for i in range(600))
+    webhook(client, text_msg(long_text))
+    images = [m for m in wa.sent if m[0] == "image"]
+    assert len(images) > 1
+    assert all(m[2] == "" for m in images[:-1]) and "Saved as sticky note #1" in images[-1][2]
+    assert "download note 1" in images[-1][2]
+
+
+def test_notes_can_be_downloaded_as_pdf(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR-1234-22"))
+    webhook(client, text_msg("note: board meeting friday 10am"))
+    webhook(client, text_msg("download note 1"))
+    kind, _, caption, filename = wa.sent[-1]
+    assert kind == "document" and filename == "VIVID sticky note 1.pdf" and "#1" in caption
+    webhook(client, text_msg("Download notes"))
+    kind, _, caption, filename = wa.sent[-1]
+    assert kind == "document" and filename.startswith("VIVID sticky notes") and "(2)" in caption
+    import re as _re
+    page_count = lambda pdf: len(_re.findall(rb"/Type\s*/Page(?!s)", pdf))
+    assert len(wa.pdfs) == 2 and page_count(wa.pdfs[0]) == 1 and page_count(wa.pdfs[1]) == 2
+    webhook(client, text_msg("download note 99"))
+    assert "couldn't find that note" in wa.last_text()
 
 
 def test_sticky_note_picture_renders_twi_and_reminder():
