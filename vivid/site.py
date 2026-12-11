@@ -71,12 +71,13 @@ FEATURES = [
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
 SMS_FEATURE = ("📶 SMS backup (Premium)", "If WhatsApp can't reach your phone, VIVID texts you the reminder, up to 3 times.")
+TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings) in English or Twi. VIVID types them out, translates Twi into English, and gives you a PDF or Word document.")
 
 
 def _plans_summary(plans: dict, premium_enabled: bool) -> str:
     std, pre = plans["standard"], plans["premium"]
     return (f"<b>{std.name}</b> {std.price_text} for {std.days} days, or <b>{pre.name}</b> "
-            f"{pre.price_text} for {pre.days} days with SMS backup")
+            f"{pre.price_text} for {pre.days} days with SMS backup and the transcriber")
 
 
 def _trial_text(trial_days: int) -> str:
@@ -91,7 +92,7 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}
 </div></section>"""
-    features = FEATURES[:5] + [SMS_FEATURE] + FEATURES[5:]
+    features = FEATURES[:5] + [SMS_FEATURE, TRANSCRIBER_FEATURE] + FEATURES[5:]
     cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{d}</p></li>' for t, d in features)
     main = f"""<h2>What {BOT_NAME} does</h2>
 <ul class="cards">
@@ -138,7 +139,8 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>done</h3><p>Mark the reminder you just got as done.</p></li>
   <li class="card"><h3>cancel 3</h3><p>Cancel upcoming reminder number 3.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
-  <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup.</p></li>
+  <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings (English or Twi) into text, PDF or Word.</p></li>
+  <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>
   <li class="card"><h3>help</h3><p>Show the menu again.</p></li>
   <li class="card"><h3>delete my data</h3><p>Erase everything {BOT_NAME} holds about you.</p></li>
 </ul>

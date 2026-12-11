@@ -51,6 +51,22 @@ Examples:
 -> Time to call driver Kwame to ask him to go and service the truck after his trip."""
 
 
+TITLE_SYSTEM = """You give a short title (2 to 6 words, in English) to a transcript of a voice recording,
+e.g. "Lecture on cell biology", "Meeting with suppliers", "Voice note about rent". Title only."""
+
+TRANSLATE_SYSTEM = """You translate transcripts of Twi (Akan) speech from Ghana into clear, natural English.
+The transcript comes from speech recognition, so it may have missing punctuation or misheard words:
+translate the intended meaning faithfully, keep names, numbers and places, add sensible punctuation
+and paragraph breaks, and do not summarise or leave anything out. English words already in the text
+stay as they are. Reply with the English translation only, no notes."""
+
+TRANSLATE_CHUNK_CHARS = 6000
+
+
+class Title(BaseModel):
+    title: str
+
+
 class Understanding(BaseModel):
     intent: Literal["reminder", "note", "chat"]
     title: str = Field(description="Short title, 2 to 6 words")
@@ -107,3 +123,40 @@ class ReminderAI:
     def rewrite(self, vivid_description: str, task: str) -> str:
         content = f"Task: {task}\nVivid description from the user:\n{vivid_description}"
         return self._parse(REWRITE_SYSTEM, content, Rewrite).message.strip()
+
+    def transcript_title(self, text: str) -> str:
+        return self._parse(TITLE_SYSTEM, text[:3000], Title).title.strip()[:80]
+
+    def translate_to_english(self, twi_text: str) -> str:
+        """Translates a Twi transcript of any length, a few thousand characters at a time."""
+        parts = []
+        for chunk in _chunks(twi_text, TRANSLATE_CHUNK_CHARS):
+            try:
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=8000,
+                    system=TRANSLATE_SYSTEM,
+                    output_config={"effort": "low"},
+                    messages=[{"role": "user", "content": chunk}],
+                )
+            except anthropic.APIError as exc:
+                raise AIError(f"Claude translation failed: {exc}") from exc
+            text = "".join(b.text for b in response.content if b.type == "text").strip()
+            if not text:
+                raise AIError(f"Claude returned no translation (stop_reason={response.stop_reason})")
+            parts.append(text)
+        return "\n\n".join(parts)
+
+
+def _chunks(text: str, size: int) -> list[str]:
+    """Splits text into pieces of about `size` characters, at paragraph or sentence breaks."""
+    text = text.strip()
+    pieces = []
+    while len(text) > size:
+        cut = max(text.rfind("\n", 0, size), text.rfind(". ", 0, size), text.rfind(" ", 0, size))
+        cut = cut + 1 if cut > size // 2 else size
+        pieces.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        pieces.append(text)
+    return pieces

@@ -58,6 +58,10 @@ class FakeWhatsApp:
             assert content[:5] == b"%PDF-"
             self.pdfs = getattr(self, "pdfs", []) + [content]
             return "uploaded-pdf-1"
+        if mime.endswith("wordprocessingml.document"):
+            assert content[:2] == b"PK"
+            self.docx = getattr(self, "docx", []) + [content]
+            return "uploaded-docx-1"
         assert content == b"OggS-fake-voice"
         return "uploaded-media-1"
 
@@ -980,3 +984,108 @@ def test_whatsapp_qr_code_on_site_points_at_whatsapp_link(env, monkeypatch):
     assert site.whatsapp_link() == "https://wa.me/233201234567?text=Hi%20VIVID"
     assert segno.make(site.whatsapp_link(), error="m").svg_inline() == segno.make(
         "https://wa.me/233201234567?text=Hi%20VIVID", error="m").svg_inline()
+
+
+def button_msg(button_id):
+    return {"from": PHONE, "id": f"wamid.{next(_ids)}", "type": "interactive",
+            "interactive": {"type": "button_reply", "button_reply": {"id": button_id, "title": "x"}}}
+
+
+class FakeSpeech:
+    enabled = True
+
+    def __init__(self, text):
+        self.text, self.calls = text, []
+
+    def transcribe(self, audio, mime, lang="en"):
+        self.calls.append(lang)
+        return self.text
+
+
+def _transcriber_bot(env, english="Good morning class. Today we study cells.", twi="Mepa wo kyɛw, ɛnnɛ yɛbɛka sukuu ho asɛm."):
+    client, bot, wa = env
+    bot.english_asr = FakeSpeech(english)
+    bot.asr = FakeSpeech(twi)
+    bot.ai.translate_to_english = lambda text: "Please, today we will talk about school."
+    bot.ai.transcript_title = lambda text: "Class on cells"
+    return client, bot, wa
+
+
+def test_transcriber_is_premium_only(env):
+    client, bot, wa = _transcriber_bot(env)
+    bot.extend_subscription(PHONE)  # Standard
+    webhook(client, text_msg("transcribe"))
+    assert "part of *Premium*" in wa.last_text()
+    assert bot.db.get_user(PHONE)["state"] == "idle"
+
+
+def test_transcriber_english_with_pdf_and_word(env):
+    client, bot, wa = _transcriber_bot(env)
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, text_msg("Transcribe"))
+    assert wa.sent[-1][0] == "buttons" and [b[0] for b in wa.sent[-1][3]] == ["tr:en", "tr:tw"]
+    webhook(client, button_msg("tr:en"))
+    assert bot.db.get_user(PHONE)["state"] == "transcribe"
+    webhook(client, voice_msg())
+    assert bot.english_asr.calls == ["en"]
+    shown = [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
+    assert "Class on cells" in shown and "Today we study cells." in shown
+    assert [b[0] for b in wa.sent[-1][3]] == ["tx:pdf:1", "tx:docx:1"]
+    webhook(client, button_msg("tx:pdf:1"))
+    assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".pdf") and wa.pdfs
+    webhook(client, button_msg("tx:docx:1"))
+    assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".docx") and wa.docx
+    # Still in the transcriber: a second recording is transcribed too, then stop closes it.
+    webhook(client, voice_msg())
+    assert len(bot.db.list_transcripts(PHONE)) == 2
+    webhook(client, text_msg("stop"))
+    assert bot.db.get_user(PHONE)["state"] == "idle" and "closed" in wa.last_text()
+    webhook(client, text_msg("transcripts"))
+    assert "#2" in wa.last_text() and "#1" in wa.last_text()
+    webhook(client, text_msg("download transcript 1 as word"))
+    assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".docx")
+    webhook(client, text_msg("delete transcript 2"))
+    assert len(bot.db.list_transcripts(PHONE)) == 1
+
+
+def test_transcriber_twi_is_translated_into_english(env):
+    client, bot, wa = _transcriber_bot(env)
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, text_msg("transcribe twi"))
+    webhook(client, voice_msg())
+    assert bot.asr.calls == ["tw"] and bot.english_asr.calls == []
+    t = bot.db.list_transcripts(PHONE)[0]
+    assert t["language"] == "tw" and t["text"].startswith("Mepa") and t["translation"].startswith("Please")
+    shown = [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
+    assert "Twi → English" in shown and "Please, today" in shown
+    webhook(client, button_msg(f"tx:pdf:{t['id']}"))
+    assert wa.pdfs[-1][:5] == b"%PDF-"
+
+
+def test_transcriber_without_engine_says_unavailable(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, text_msg("transcribe english"))
+    webhook(client, voice_msg())
+    assert "isn't available" in wa.last_text()
+    assert bot.db.list_transcripts(PHONE) == []
+
+
+def test_transcript_documents_are_valid_files():
+    from datetime import datetime
+    from vivid.documents import transcript_docx, transcript_pdf
+    pdf = transcript_pdf("Ɔkyena nhyiamu", datetime(2026, 12, 11, 9, 30), "tw", "Ɛnnɛ yɛbɛhyia. " * 400,
+                         "We will meet today. " * 400, 3)
+    assert pdf[:5] == b"%PDF-" and pdf.count(b"/Type /Page") > 2
+    import io
+    from docx import Document
+    doc = Document(io.BytesIO(transcript_docx("Meeting", datetime(2026, 12, 11, 9, 30), "en", "Hello there.\nSecond line.")))
+    assert any("Second line." in p.text for p in doc.paragraphs)
+
+
+def test_long_translation_is_split_into_chunks():
+    from vivid.ai import _chunks
+    text = ("Yɛbɛka asɛm yi. " * 1200).strip()
+    parts = _chunks(text, 6000)
+    assert len(parts) > 2 and all(len(p) <= 6000 for p in parts)
+    assert " ".join(parts).split() == text.split()

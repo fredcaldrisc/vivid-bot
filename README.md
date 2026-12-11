@@ -20,6 +20,7 @@ Reminders always go to the subscriber. "Who" is the person the task involves, an
 
 Other commands: `list`, `done`, `done 3`, `cancel 3`, `status`, `help`, and `cancel` while a reminder is half-made.
 Sticky notes: `notes`, `note 3`, `download note 3` (PDF file), `download notes` (all notes in one PDF), `delete note 3`. Long notes are drawn in full: the picture grows taller, and very long notes continue on numbered pages (1/3, 2/3…).
+**Transcriber (Premium):** send `transcribe` (or `transcribe english` / `transcribe twi`), pick the language, then send or forward voice notes, audio files or videos, short or long. VIVID types each one out; Twi is translated into English by Claude (the original Twi is kept too). Each transcript comes with **📄 PDF** and **📝 Word document** buttons. `stop` closes the transcriber. Other commands: `transcripts`, `transcript 3`, `download transcript 3` (or `... as pdf` / `... as word`), `delete transcript 3`. Standard and trial users are told it's part of Premium.
 **Free trial:** every new number gets `TRIAL_DAYS` (default 7) free days of Standard on its first message, with no payment. It's one trial per number, even after `delete my data`; only a hashed code of the number is kept for this. During the trial, `status` shows the end date and *1* subscribes early (the remaining trial days are added on top). When it ends, VIVID says so and offers the plans.
 
 People whose trial or subscription has ended get a payment link instead.
@@ -33,7 +34,8 @@ People whose trial or subscription has ended get a payment link instead.
 | `app.py` | Flask routes: Meta webhook, Paystack webhook, admin API, scheduler start-up |
 | `vivid/bot.py` | Conversation flow, sending reminders, subscriptions |
 | `vivid/ai.py` | Claude: reads casual English/Twi messages, rewrites descriptions as "Time to …" |
-| `vivid/speech.py` | Speech-to-text for voice notes (GhanaNLP Khaya) |
+| `vivid/speech.py` | Speech-to-text: GhanaNLP Khaya (Twi) and OpenAI (English transcriber) |
+| `vivid/documents.py` | Transcripts as PDF and Word (.docx) files |
 | `vivid/whatsapp.py` | WhatsApp Cloud API client (text, audio, templates, media) |
 | `vivid/payments.py` | Paystack checkout and webhook signatures |
 | `vivid/sms.py` | Arkesel SMS fallback |
@@ -63,6 +65,9 @@ Claude can't listen to audio, so voice notes are transcribed only to find the ta
 > ⚠️ The endpoint format in `.env.example` and the response parsing in `vivid/speech.py` haven't been checked against a live key. Confirm the URL and the accepted audio formats (WhatsApp voice notes are OGG/Opus) in the portal.
 
 Without ASR, voice notes still work: VIVID asks the user to type the time and still plays the vivid voice note back.
+
+### 3b. English transcriber (Premium)
+Create an OpenAI API key and set `OPENAI_API_KEY` (model: `OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`; if a recording is rejected VIVID retries with `whisper-1`). Twi recordings in the transcriber use the Khaya keys above. Without a key for a language, the transcriber says it isn't available right now.
 
 ### 4. Subscriptions (Paystack)
 1. Create a Paystack account (Ghana: cards and mobile money). Use the test secret key first.

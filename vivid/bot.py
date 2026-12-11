@@ -31,7 +31,8 @@ from .plans import PREMIUM, STANDARD, build_plans, parse_choice
 
 TRIAL = "trial"  # stored as the user's plan during the free trial; gets Standard features
 from .sms import ArkeselSMS
-from .speech import Transcriber
+from .documents import transcript_docx, transcript_pdf
+from .speech import OpenAITranscriber, Transcriber
 from .stickynote import notes_pdf, render_sticky_note, render_sticky_note_pngs, sticky_note_pages, when_text
 from .whatsapp import WhatsApp
 
@@ -53,6 +54,14 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
+TRANSCRIBE_RE = re.compile(r"^(?:transcribe|transcriber|transcription|transcribe it)(?:\s+(?:in\s+)?(english|twi|en|tw))?$")
+TRANSCRIBE_STOP_WORDS = {"stop", "done", "exit", "finish", "finished", "close", "cancel", "gyae"}
+TRANSCRIPTS_WORDS = {"transcripts", "my transcripts", "transcript list"}
+TRANSCRIPT_RE = re.compile(r"^(?:open\s+)?transcript\s*#?\s*(\d+)$")
+DELETE_TRANSCRIPT_RE = re.compile(r"^(?:delete|remove)\s+transcript\s*#?\s*(\d+)$")
+DOWNLOAD_TRANSCRIPT_RE = re.compile(
+    r"^(download|save|export|pdf|word|doc|docx)\s+transcript\s*#?\s*(\d+)(?:\s+(?:as\s+)?(?:a\s+)?(pdf|word|doc|docx))?$")
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 GALLERY_HINT = ("🖼️ To save to your gallery: tap the picture, then ⋮ → *Save* (Android) "
                 "or the share button → *Save Image* (iPhone).")
 ACTION_WORDS = {"download", "export", "save", "print"}
@@ -112,6 +121,7 @@ class VividBot:
         owner_numbers: frozenset | set | tuple = (),
         premium_enabled: bool = True,
         trial_days: int = 7,
+        english_asr: OpenAITranscriber | None = None,
     ):
         self.db = db
         self.wa = whatsapp
@@ -132,6 +142,7 @@ class VividBot:
         self.owner_numbers = frozenset(owner_numbers)
         self.premium_enabled = premium_enabled
         self.trial_days = trial_days
+        self.english_asr = english_asr or OpenAITranscriber("")
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
 
     # ------------------------------------------------------------------ inbound
@@ -215,8 +226,41 @@ class VividBot:
                                      trial_ended=user.get("plan") == TRIAL)
             return
 
+        # Transcriber mode: every recording is transcribed until they say stop (or send something else).
+        if user["state"] == "transcribe":
+            if self._audio_id(msg):
+                self._transcribe_recording(phone, msg, user["draft"] or {})
+                return
+            if command in TRANSCRIBE_STOP_WORDS:
+                self.db.set_state(phone, "idle")
+                self.say(phone, "🎙️ Transcriber closed. Send *transcripts* to see everything I've transcribed.")
+                return
+            self.db.set_state(phone, "idle")  # anything else: leave the transcriber and carry on as usual
+            user = self.db.get_user(phone)
+
         if kind not in ("text", "audio"):
             self.say(phone, "I can only read text messages and voice notes. 🙏")
+            return
+
+        if match := TRANSCRIBE_RE.match(command):
+            lang = {"english": "en", "en": "en", "twi": "tw", "tw": "tw"}.get(match.group(1) or "")
+            self._open_transcriber(phone, user, lang)
+            return
+        if command in TRANSCRIPTS_WORDS:
+            self._send_transcripts_list(phone)
+            return
+        if match := TRANSCRIPT_RE.match(command):
+            self._show_transcript(phone, int(match.group(1)))
+            return
+        if match := DELETE_TRANSCRIPT_RE.match(command):
+            ok = self.db.delete_transcript(phone, int(match.group(1)))
+            self.say(phone, f"🗑️ Transcript #{match.group(1)} deleted." if ok
+                     else "I couldn't find that transcript. Reply *transcripts* to see yours.")
+            return
+        if match := DOWNLOAD_TRANSCRIPT_RE.match(command):
+            said = match.group(3) or (match.group(1) if match.group(1) in {"pdf", "word", "doc", "docx"} else None)
+            fmt = None if said is None else ("pdf" if said == "pdf" else "docx")
+            self._download_transcript(phone, int(match.group(2)), fmt)
             return
 
         if self.on_trial(user):
@@ -310,6 +354,16 @@ class VividBot:
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
+        if action == "tr":  # "tr:en" / "tr:tw": language picked for the transcriber
+            user = self.db.get_user(phone)
+            if user and self.is_subscribed(user):
+                self._open_transcriber(phone, user, raw_id if raw_id in ("en", "tw") else "en")
+            return
+        if action == "tx":  # "tx:pdf:5" / "tx:docx:5": a transcript as a file
+            fmt, _, target = raw_id.partition(":")
+            if target.isdigit():
+                self._download_transcript(phone, int(target), "pdf" if fmt == "pdf" else "docx")
+            return
         if action == "dl":  # "dl:image:3", "dl:pdf:all" from the download question
             fmt, _, target = raw_id.partition(":")
             self._download_notes(phone, int(target) if target.isdigit() else None,
@@ -495,6 +549,130 @@ class VividBot:
         if note.get("reminder_id") and self.db.cancel_reminder(phone, note["reminder_id"]):
             extra = f" Its reminder #{note['reminder_id']} was cancelled too."
         self.say(phone, f"🗑️ Sticky note #{note_id} deleted.{extra}")
+
+    # ------------------------------------------------------------ transcriber (Premium)
+    @staticmethod
+    def _audio_id(msg: dict) -> str | None:
+        """Media id of a voice note, audio file or video (forwarded recordings included)."""
+        kind = msg.get("type")
+        if kind == "audio":
+            return (msg.get("audio") or {}).get("id")
+        if kind in ("document", "video"):
+            media = msg.get(kind) or {}
+            if (media.get("mime_type") or "").startswith(("audio/", "video/")):
+                return media.get("id")
+        return None
+
+    def _describe_transcriber(self, phone: str) -> None:
+        pre = self.plans[PREMIUM]
+        tail = (f"Reply *premium* to upgrade ({pre.price_text} for {pre.days} days)." if self.premium_enabled
+                else f"*{PRODUCT_NAME} {pre.name}*: {pre.price_text} for {pre.days} days.")
+        self.say(phone, "🎙️ *Transcriber* is part of *Premium*.\n\n"
+                        "Send or forward voice notes and recordings, short or long (lectures, meetings, "
+                        "interviews), in *English* or *Twi*. I turn them into text, translate Twi into English, "
+                        f"and give you a *PDF* or *Word* document.\n\n{tail}")
+
+    def _open_transcriber(self, phone: str, user: dict, lang: str | None) -> None:
+        if self.plan_of(user) != PREMIUM:
+            self._describe_transcriber(phone)
+            return
+        if lang is None:
+            self.wa.send_buttons(phone, "🎙️ *Transcriber*: what language is the recording in?",
+                                 [("tr:en", "🇬🇧 English"), ("tr:tw", "🇬🇭 Twi → English")])
+            return
+        self.db.set_state(phone, "transcribe", {"lang": lang})
+        what = "English" if lang == "en" else "Twi (I'll translate it into English)"
+        self.say(phone, f"🎙️ *Transcriber on*: {what}.\n\n"
+                        "Send or forward a voice note, audio file or video. Short or long, I'll type it all out. "
+                        "Send as many as you like.\n\n"
+                        "Send *stop* when you're finished.")
+
+    def _transcribe_recording(self, phone: str, msg: dict, draft: dict) -> None:
+        lang = draft.get("lang", "en")
+        engine = self.english_asr if lang == "en" else self.asr
+        if not engine.enabled:
+            log.error("Transcriber used but no %s speech-to-text is configured", "English" if lang == "en" else "Twi")
+            self.say(phone, "Sorry, the transcriber isn't available right now. Please try again later. 🙏")
+            return
+        self.say(phone, "⏳ Transcribing… long recordings can take a minute or two.")
+        try:
+            content, mime = self.wa.download_media(self._audio_id(msg))
+        except Exception:
+            log.exception("Could not download recording for transcription")
+            self.say(phone, "Sorry, I couldn't download that recording. Please send it again. 🙏")
+            return
+        text = engine.transcribe(content, mime, lang)
+        if not text:
+            self.say(phone, "Sorry, I couldn't make out any speech in that recording. "
+                            "Check the language (send *transcribe* to change it) and try again. 🙏")
+            return
+        translation = None
+        if lang == "tw":
+            try:
+                translation = self.ai.translate_to_english(text)
+            except AIError:
+                log.exception("Twi translation failed; keeping the Twi transcript only")
+        try:
+            title = self.ai.transcript_title(translation or text)
+        except AIError:
+            title = " ".join((translation or text).split()[:6])
+        transcript_id = self.db.add_transcript(phone, title or "Transcript", lang, text, translation)
+        self._show_transcript(phone, transcript_id, fresh=True)
+
+    def _show_transcript(self, phone: str, transcript_id: int, fresh: bool = False) -> None:
+        t = self.db.get_transcript(phone, transcript_id)
+        if not t:
+            self.say(phone, "I couldn't find that transcript. Reply *transcripts* to see yours.")
+            return
+        body = t["translation"] or t["text"]
+        label = "Twi → English" if t["translation"] else ("English" if t["language"] == "en" else "Twi")
+        if t["language"] == "tw" and not t["translation"]:
+            label += " (translation unavailable just now)"
+        limit = 3400
+        shown = body if len(body) <= limit else body[:limit].rsplit(" ", 1)[0] + " …\n\n_(Full text in the PDF or Word file.)_"
+        self.say(phone, f"📝 *Transcript #{t['id']}: {t['title']}*\n_{label}_\n\n{shown}")
+        self.wa.send_buttons(phone, f"Save transcript #{t['id']} as a file:",
+                             [(f"tx:pdf:{t['id']}", "📄 PDF"), (f"tx:docx:{t['id']}", "📝 Word document")])
+
+    def _download_transcript(self, phone: str, transcript_id: int, fmt: str | None) -> None:
+        t = self.db.get_transcript(phone, transcript_id)
+        if not t:
+            self.say(phone, "I couldn't find that transcript. Reply *transcripts* to see yours.")
+            return
+        if fmt is None:
+            self.wa.send_buttons(phone, f"Save transcript #{t['id']} as:",
+                                 [(f"tx:pdf:{t['id']}", "📄 PDF"), (f"tx:docx:{t['id']}", "📝 Word document")])
+            return
+        created = parse_iso(t["created_at"]).astimezone(self.tz)
+        args = (t["title"], created, t["language"], t["text"], t["translation"], t["id"])
+        safe_title = re.sub(r"[^\w\s-]", "", t["title"]).strip()[:40] or "Transcript"
+        try:
+            if fmt == "pdf":
+                content, mime, ext = transcript_pdf(*args), "application/pdf", "pdf"
+            else:
+                content, mime, ext = transcript_docx(*args), DOCX_MIME, "docx"
+            filename = f"VIVID transcript {t['id']} - {safe_title}.{ext}"
+            media_id = self.wa.upload_media(content, mime, filename=filename)
+            kind = "PDF" if fmt == "pdf" else "Word document"
+            self.wa.send_document(phone, media_id, filename, f"📄 Transcript #{t['id']} ({kind}). "
+                                                             "Tap it to open; save or share it from there.")
+        except Exception:
+            log.exception("Could not send transcript %s as %s", transcript_id, fmt)
+            self.say(phone, "Sorry, I couldn't make that file just now. Please try again in a minute. 🙏")
+
+    def _send_transcripts_list(self, phone: str) -> None:
+        items = self.db.list_transcripts(phone)
+        if not items:
+            self.say(phone, "You have no transcripts yet. Send *transcribe*, then a voice note or recording.")
+            return
+        lines = ["🎙️ *Your transcripts*"]
+        for t in items:
+            when = parse_iso(t["created_at"]).astimezone(self.tz)
+            flag = " · Twi→English" if t["language"] == "tw" else ""
+            lines.append(f"#{t['id']} · {t['title']} · {when:%d %b}{flag}")
+        lines.append("\nReply *transcript <number>* to read one, *download transcript <number>* for a PDF or "
+                     "Word file, or *delete transcript <number>*.")
+        self.say(phone, "\n".join(lines))
 
     def _receive_casual(self, phone: str, msg: dict) -> None:
         if msg["type"] == "audio":
@@ -809,7 +987,8 @@ class VividBot:
     def _premium_line(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
         more = f" for {pre.days - std.days} more days" if pre.days > std.days else ""
-        return f"Everything in {std.name}{more} + SMS backup (up to {pre.sms_backups}x) when WhatsApp can't reach you"
+        return (f"Everything in {std.name}{more} + SMS backup (up to {pre.sms_backups}x) when WhatsApp can't reach you "
+                "+ 🎙️ Transcriber (English and Twi recordings to text, PDF and Word)")
 
     def _describe_premium(self, phone: str, subscribed: bool) -> None:
         """While Premium isn't on sale: describe it, without offering to buy it."""
@@ -963,10 +1142,12 @@ class VividBot:
             + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n"
                if self.premium_enabled else "")
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
-              "sticky note. If it mentions a date or time, I set the reminder for you too.\n\n"
+              "sticky note. If it mentions a date or time, I set the reminder for you too.\n"
+            + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English or Twi; "
+              "I type them out (Twi translated into English) as a PDF or Word document.\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
               "*download notes* · *delete note 3* · *done* · "
-              "*cancel 3* · *status* · "
+              "*cancel 3* · *status* · *transcribe* · *transcripts* · "
             + ("*premium* · " if self.premium_enabled else "")
             + "*delete my data*",
         )

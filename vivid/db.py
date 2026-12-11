@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notes_phone ON notes(phone, id);
+CREATE TABLE IF NOT EXISTS transcripts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone TEXT NOT NULL,
+    title TEXT NOT NULL,
+    language TEXT NOT NULL,              -- 'en' or 'tw'
+    text TEXT NOT NULL,                  -- what was said, as recognised
+    translation TEXT,                    -- English translation (Twi recordings)
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transcripts_phone ON transcripts(phone, id);
 CREATE TABLE IF NOT EXISTS trial_claims (
     phone_hash TEXT PRIMARY KEY,         -- one-way code of the number: one free trial per number,
     claimed_at TEXT NOT NULL             -- kept after "delete my data" so the trial can't be repeated
@@ -349,6 +359,7 @@ class Database:
             )
             self._conn.execute("DELETE FROM reminders WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM notes WHERE phone = ?", (phone,))
+            self._conn.execute("DELETE FROM transcripts WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
             return paths
 
@@ -359,6 +370,26 @@ class Database:
             (phone, title, body, reminder_id, iso(utcnow())),
         )
         return cur.lastrowid
+
+    # ---- transcripts ----
+    def add_transcript(self, phone: str, title: str, language: str, text: str, translation: str | None) -> int:
+        cur = self._exec(
+            "INSERT INTO transcripts (phone, title, language, text, translation, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (phone, title, language, text, translation, iso(utcnow())),
+        )
+        return cur.lastrowid
+
+    def get_transcript(self, phone: str, transcript_id: int) -> dict | None:
+        row = self._exec("SELECT * FROM transcripts WHERE id = ? AND phone = ?", (transcript_id, phone)).fetchone()
+        return dict(row) if row else None
+
+    def list_transcripts(self, phone: str, limit: int = 15) -> list[dict]:
+        rows = self._exec("SELECT * FROM transcripts WHERE phone = ? ORDER BY id DESC LIMIT ?", (phone, limit))
+        return [dict(r) for r in rows.fetchall()]
+
+    def delete_transcript(self, phone: str, transcript_id: int) -> bool:
+        cur = self._exec("DELETE FROM transcripts WHERE id = ? AND phone = ?", (transcript_id, phone))
+        return cur.rowcount == 1
 
     def get_note(self, phone: str, note_id: int) -> dict | None:
         row = self._exec("SELECT * FROM notes WHERE id = ? AND phone = ?", (note_id, phone)).fetchone()

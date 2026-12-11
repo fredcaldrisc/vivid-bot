@@ -152,7 +152,10 @@ or use it for advertising.</p>
 <ul>
   <li><b>Meta (WhatsApp)</b> carries the messages between you and {BOT_NAME}.</li>
   <li><b>Anthropic (Claude)</b> reads the text of your reminders to find the time and write the reminder message.</li>
-  <li><b>GhanaNLP</b> may transcribe voice notes (English and Twi) to find the reminder time.</li>
+  <li><b>GhanaNLP (Khaya)</b> may transcribe voice notes (English and Twi) to find the reminder time, and
+      transcribes Twi recordings you send to the Premium transcriber.</li>
+  <li><b>OpenAI</b> transcribes English recordings you send to the Premium transcriber. Anthropic (Claude)
+      translates Twi transcripts into English.</li>
   <li><b>Arkesel</b> sends SMS reminders when WhatsApp can't reach your phone.</li>
   <li><b>Paystack</b> processes subscription payments.</li>
   <li><b>Render</b> hosts the {BOT_NAME} server and its storage.</li>
@@ -165,7 +168,7 @@ accounting records.</p>
 
 <h2>Deleting your data</h2>
 <p>Send <b>delete my data</b> to {BOT_NAME} on WhatsApp and confirm with <b>DELETE ALL</b>. This removes your
-profile, all reminders and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.
+profile, all reminders, sticky notes, transcripts and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.
 We keep only a scrambled code made from your number, used for one thing: making sure the free trial is
 used once per number.</p>
 

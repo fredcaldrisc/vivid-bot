@@ -21,7 +21,7 @@ from vivid.db import Database
 from vivid.payments import Paystack
 from vivid.scheduler import start_scheduler
 from vivid.sms import ArkeselSMS
-from vivid.speech import Transcriber
+from vivid.speech import OpenAITranscriber, Transcriber
 from vivid.whatsapp import WhatsApp
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -72,6 +72,7 @@ def build_bot(settings: Settings) -> VividBot:
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
         trial_days=settings.trial_days,
+        english_asr=OpenAITranscriber(settings.openai_api_key, settings.openai_transcribe_model),
         sms_schedule_minutes=settings.sms_schedule_minutes,
         nudge_first_minutes=settings.nudge_first_minutes,
         nudge_interval_minutes=settings.nudge_interval_minutes,
