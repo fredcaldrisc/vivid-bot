@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
+from .dates import DayRange, parse_notes_date
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
@@ -308,6 +309,9 @@ class VividBot:
         if match := DELETE_NOTE_RE.match(command):
             self._delete_note(phone, int(match.group(1)))
             return
+        if asked := parse_notes_date(command, self.now_local().date()):
+            self._send_notes_on(phone, *asked)
+            return
         is_download, note_number, fmt = parse_download(command)
         if is_download:
             log.info("Notes download requested (%s, %s)", f"note {note_number}" if note_number else "all notes",
@@ -509,11 +513,12 @@ class VividBot:
             filename = f"VIVID sticky notes {self.now_local():%Y-%m-%d}.pdf"
         return filename, notes_pdf(pages)
 
-    def _send_notes_pdf(self, phone: str, notes: list[dict]) -> None:
+    def _send_notes_pdf(self, phone: str, notes: list[dict], what: str = "") -> None:
         """Sends sticky notes as one PDF file, straight into the chat, ready to save."""
         try:
             filename, pdf = self.notes_pdf_file(notes)
-            what = f"Sticky note #{notes[0]['id']}" if len(notes) == 1 else f"All your sticky notes ({len(notes)})"
+            what = what or (f"Sticky note #{notes[0]['id']}" if len(notes) == 1
+                            else f"All your sticky notes ({len(notes)})")
             caption = f"📄 {what}. Tap it to open; save or share it from there."
             media_id = self.wa.upload_media(pdf, "application/pdf", filename=filename)
             self.wa.send_document(phone, media_id, filename, caption)
@@ -538,6 +543,41 @@ class VividBot:
         lines.append("\nReply *note <number>* to open one, *download note <number>* to save it (gallery or PDF), "
                      "*download notes* to save them all, or *delete note <number>* to remove one.")
         self.say(phone, "\n".join(lines))
+
+    def _send_notes_on(self, phone: str, when: DayRange, as_pdf: bool = False) -> None:
+        """Notes saved on those dates, or whose reminder falls on them, brought out as sticky notes."""
+        log.info("Notes requested for %s – %s%s", when.start, when.end, " as PDF" if as_pdf else "")
+        notes = []
+        for n in self.db.notes_with_reminders(phone):
+            saved = parse_iso(n["created_at"]).astimezone(self.tz).date()
+            due = parse_iso(n["reminder_due"]).astimezone(self.tz).date() if n.get("reminder_due") else None
+            if saved in when or (due and due in when):
+                n["_saved_then"] = saved in when
+                notes.append(n)
+        notes.reverse()  # oldest first, as they were written
+        if not notes:
+            self.say(phone, f"📌 You have no sticky notes from *{when.label}*.\n\n"
+                            "Reply *notes* to see your latest ones.")
+            return
+        count = f"{len(notes)} note{'s' if len(notes) != 1 else ''}"
+        if as_pdf:
+            self._send_notes_pdf(phone, notes, f"Sticky notes from {when.label} ({count})")
+            return
+        if len(notes) > 6:
+            lines = [f"📌 *Sticky notes from {when.label}* ({count})"]
+            for n in notes:
+                saved = parse_iso(n["created_at"]).astimezone(self.tz)
+                tag = f"{saved:%d %b}" if n["_saved_then"] else "🔔 reminder on this day"
+                lines.append(f"#{n['id']} · {n['title']} · {tag}")
+            lines.append("\nReply *note <number>* to open one, or *download notes from "
+                         f"{when.label.split(' (')[0]}* for all of them in one PDF.")
+            self.say(phone, "\n".join(lines))
+            return
+        self.say(phone, f"📌 *Sticky notes from {when.label}* ({count}):")
+        for i, n in enumerate(notes):
+            last = i == len(notes) - 1
+            self._send_note(phone, n, "Reply *download note <number>* to save one, or *notes* for your latest."
+                            if last else "")
 
     def _delete_note(self, phone: str, note_id: int) -> None:
         note = self.db.delete_note(phone, note_id)
@@ -1156,7 +1196,7 @@ class VividBot:
             + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English, Twi or both; "
               "I type them out, translate any Twi into English, and give you a PDF or Word document.\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
-              "*download notes* · *delete note 3* · *done* · "
+              "*download notes* · *notes from Monday 7 December* · *delete note 3* · *done* · "
               "*cancel 3* · *status* · *transcribe* · *transcripts* · "
             + ("*premium* · " if self.premium_enabled else "")
             + "*delete my data*",

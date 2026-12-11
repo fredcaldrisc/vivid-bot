@@ -169,6 +169,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>list</h3><p>See your Upcoming, Done and Missed reminders.</p></li>
   <li class="card"><h3>done</h3><p>Mark the reminder you just got as done.</p></li>
   <li class="card"><h3>cancel 3</h3><p>Cancel upcoming reminder number 3.</p></li>
+  <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>

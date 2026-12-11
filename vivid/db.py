@@ -401,6 +401,15 @@ class Database:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def notes_with_reminders(self, phone: str, limit: int = 2000) -> list[dict]:
+        """Notes, newest first, each with its reminder's due time (reminder_due) if it has a live one."""
+        rows = self._exec(
+            "SELECT n.*, CASE WHEN r.status != 'cancelled' THEN r.due_at END AS reminder_due "
+            "FROM notes n LEFT JOIN reminders r ON r.id = n.reminder_id "
+            "WHERE n.phone = ? ORDER BY n.id DESC LIMIT ?", (phone, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def count_notes(self, phone: str) -> int:
         return self._exec("SELECT COUNT(*) FROM notes WHERE phone = ?", (phone,)).fetchone()[0]
 

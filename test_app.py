@@ -1112,3 +1112,57 @@ def test_long_translation_is_split_into_chunks():
     parts = _chunks(text, 6000)
     assert len(parts) > 2 and all(len(p) <= 6000 for p in parts)
     assert " ".join(parts).split() == text.split()
+
+
+def test_parse_notes_date_understands_many_ways_of_writing_a_date():
+    from datetime import date
+    from vivid.dates import parse_notes_date
+    today = date(2026, 12, 11)  # a Friday
+
+    def day(command):
+        found = parse_notes_date(command, today)
+        return found and (found[0].start, found[0].end, found[1])
+
+    dec7 = (date(2026, 12, 7), date(2026, 12, 7), False)
+    for command in ("show my notes from Monday 7 December", "notes 7/12", "notes on 7th Dec", "my notes from 07-12-2026",
+                    "Can you bring out my notes from Monday 7 December?", "notes 2026-12-07", "notes for December 7",
+                    "what notes did I save on Monday", "notes from last monday"):
+        assert day(command) == dec7, command
+    assert day("download notes from 7 December") == (date(2026, 12, 7), date(2026, 12, 7), True)
+    assert day("notes yesterday")[0] == day("notes nnɛra")[0] == date(2026, 12, 10)
+    assert day("notes from last friday")[0] == date(2026, 12, 4)
+    assert day("notes this week")[:2] == (date(2026, 12, 7), date(2026, 12, 13))
+    assert day("notes last week")[:2] == (date(2026, 11, 30), date(2026, 12, 6))
+    assert day("notes from December")[:2] == (date(2026, 12, 1), date(2026, 12, 31))
+    assert day("notes last month")[:2] == (date(2026, 11, 1), date(2026, 11, 30))
+    assert day("notes from 7 December 2025")[0] == date(2025, 12, 7)
+    # Not requests for dated notes: new notes, plain commands, impossible dates.
+    for command in ("Note: board meeting Monday 7 December", "notes", "download notes", "notes from 31/2",
+                    "remind me on monday 7 december to call mom"):
+        assert day(command) is None, command
+
+
+def test_notes_from_a_date_are_brought_out(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("note: truck plates GR 1234-26"))          # note 1, saved on 7 Dec
+    webhook(client, text_msg("note: board meeting friday at 10am"))    # note 2, saved 1 Dec, meeting on 7 Dec
+    webhook(client, text_msg("note: truck plates GT 99-20"))            # note 3, saved 9 Dec
+    bot.db._exec("UPDATE notes SET created_at = '2026-12-07T09:15:00+00:00' WHERE id = 1")
+    bot.db._exec("UPDATE notes SET created_at = '2026-12-01T08:00:00+00:00' WHERE id = 2")
+    bot.db._exec("UPDATE notes SET created_at = '2026-12-09T08:00:00+00:00' WHERE id = 3")
+    reminder_id = bot.db.get_note(PHONE, 2)["reminder_id"]
+    bot.db._exec("UPDATE reminders SET due_at = '2026-12-07T10:00:00+00:00' WHERE id = ?", (reminder_id,))
+    wa.sent.clear()
+    wa.images_uploaded = 0
+
+    webhook(client, text_msg("Show my notes from Monday 7 December 2026"))
+    assert wa.sent[0][0] == "text" and "Sticky notes from Monday 7 December" in wa.sent[0][2] and "(2 notes)" in wa.sent[0][2]
+    assert [m[0] for m in wa.sent[1:]] == ["image", "image"] and wa.images_uploaded == 2
+    assert bot.db.list_notes(PHONE, 50) and len(bot.db.list_notes(PHONE, 50)) == 3  # nothing new was saved
+
+    webhook(client, text_msg("download notes from 7/12/2026"))
+    assert wa.sent[-1][0] == "document" and "Sticky notes from Monday 7 December" in wa.sent[-1][2]
+
+    webhook(client, text_msg("notes from 3 December 2026"))
+    assert "no sticky notes from *Thursday 3 December" in wa.last_text()
