@@ -38,7 +38,7 @@ class Plan:
         if self.sms_backups:
             times = "once" if self.sms_backups == 1 else f"up to {self.sms_backups} times"
             items.insert(3, f"SMS backup {times} per reminder when WhatsApp can't reach you")
-            items.append("Transcriber: English and Twi recordings to text (Twi translated into English), as PDF or Word")
+            items.append("Transcriber: voice notes and recordings to text, any Twi translated into English, as PDF or Word")
         return items
 
 

@@ -71,7 +71,25 @@ FEATURES = [
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
 SMS_FEATURE = ("📶 SMS backup (Premium)", "If WhatsApp can't reach your phone, VIVID texts you the reminder, up to 3 times.")
-TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings) in English or Twi. VIVID types them out, translates Twi into English, and gives you a PDF or Word document.")
+TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings, interviews). VIVID types them out, hears any Twi and translates it into English, and gives you a PDF or Word document.")
+
+TRANSCRIBER_SECTION = f"""<h2 id="transcriber">🎙️ The transcriber <span class="tag">Premium</span></h2>
+<p>Voice notes, lectures, meetings, interviews: short or long, {BOT_NAME} turns them into text you can keep.
+Speak English, Twi, or switch between both. You never pick a language: when {BOT_NAME} hears Twi, it
+translates it into English and keeps the original too.</p>
+<ul class="cards">
+  <li class="card"><h3>🎧 Any recording</h3><p>Send a voice note, or forward an audio file or video from another chat.</p></li>
+  <li class="card"><h3>🇬🇭 Twi into English</h3><p>Twi is spotted automatically and translated into clear English, even when mixed with English.</p></li>
+  <li class="card"><h3>📄 PDF or Word</h3><p>Every transcript comes as a PDF or a Word document, ready to save, print or share.</p></li>
+</ul>
+<div class="chat" aria-label="Example of the transcriber">
+  <div class="you">transcribe</div>
+  <div class="bot">🎙️ Transcriber on. Send or forward a voice note, audio file or video, short or long.</div>
+  <div class="you">🎤 Voice note · 2:14</div>
+  <div class="bot">📝 <b>Transcript #4: Family meeting on Saturday</b><br><i>Twi → English</i><br><br>
+    Please, on Saturday we will all meet at grandma's house at 10 o'clock. Bring the receipts for the school fees…</div>
+  <div class="bot">Save transcript #4 as a file:<br><span class="pill">📄 PDF</span> <span class="pill">📝 Word document</span></div>
+</div>"""
 
 
 def _plans_summary(plans: dict, premium_enabled: bool) -> str:
@@ -107,6 +125,8 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
   <div class="bot">⏰ 6:30pm: Call Mom and ask her if she has taken her medication. Tap ✅ Done when you've done it.</div>
 </div>
 
+{TRANSCRIBER_SECTION}
+
 <h2>Simple pricing</h2>
 <p>{_trial_text(trial_days) + " Then " if trial_days > 0 else ""}{_plans_summary(plans, premium_enabled)}.
 Pay with mobile money or card. <a href="/pricing">See pricing</a>.</p>
@@ -133,13 +153,24 @@ def how_it_works_page(trial_days: int = 0) -> str:
       Reminders you never mark become <b>Missed</b>.</li>
 </ol>
 
+<h2 id="transcriber">🎙️ The transcriber <span class="tag">Premium</span></h2>
+<ol class="steps">
+  <li><b>Send “transcribe”.</b> The transcriber turns on.</li>
+  <li><b>Send or forward recordings.</b> Voice notes, audio files or videos, short or long, in English, Twi or both.
+      No need to say which language.</li>
+  <li><b>Get the text.</b> {BOT_NAME} types it all out. If it hears Twi, it translates it into English and keeps
+      the original as well.</li>
+  <li><b>Save it.</b> Tap <b>📄 PDF</b> or <b>📝 Word document</b> to get the transcript as a file.
+      Send <b>stop</b> when you're done, and <b>transcripts</b> to see them all again.</li>
+</ol>
+
 <h2>Handy commands</h2>
 <ul class="cards">
   <li class="card"><h3>list</h3><p>See your Upcoming, Done and Missed reminders.</p></li>
   <li class="card"><h3>done</h3><p>Mark the reminder you just got as done.</p></li>
   <li class="card"><h3>cancel 3</h3><p>Cancel upcoming reminder number 3.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
-  <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings (English or Twi) into text, PDF or Word.</p></li>
+  <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>
   <li class="card"><h3>help</h3><p>Show the menu again.</p></li>
   <li class="card"><h3>delete my data</h3><p>Erase everything {BOT_NAME} holds about you.</p></li>

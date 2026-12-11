@@ -74,6 +74,11 @@ CSS = """
   .chat .you, .chat .bot { padding: 8px 12px; border-radius: 12px; margin: 6px 0; max-width: 88%; }
   .chat .you { background: #d9fdd3; color: #111; margin-left: auto; }
   .chat .bot { background: var(--bg); border: 1px solid var(--line); }
+  .chat .you + .you, .chat .bot + .bot { margin-top: 2px; }
+  .pill { display: inline-block; margin-top: 6px; padding: 4px 10px; border: 1px solid var(--line);
+          border-radius: 999px; font-size: .85rem; color: #1a8cff; background: var(--card); }
+  .tag { display: inline-block; vertical-align: middle; margin-left: .4rem; padding: 2px 10px; border-radius: 999px;
+         font-size: .8rem; font-weight: 700; color: #fff; background: linear-gradient(90deg, #7b3fe4, #b0409c); }
   .price { text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 18px;
            padding: 24px 16px; margin: 1.5rem 0; }
   .price .amount { font-size: 2.6rem; font-weight: 800; margin: 0; }
