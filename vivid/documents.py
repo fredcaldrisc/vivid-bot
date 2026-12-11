@@ -20,8 +20,15 @@ MUTED = (110, 110, 120)
 
 def _sections(text: str, translation: str | None, language: str) -> list[tuple[str, str]]:
     if translation:
-        return [("English translation", translation), ("Original (Twi)", text)]
+        original = "Original (Twi and English)" if language == "mixed" else "Original (Twi)"
+        return [("English translation", translation), (original, text)]
     return [("Transcript (English)" if language == "en" else "Transcript", text)]
+
+
+def _language_label(language: str, translation: str | None) -> str:
+    if translation:
+        return "Twi and English, translated into English" if language == "mixed" else "Twi, translated into English"
+    return {"en": "English", "tw": "Twi", "mixed": "Twi and English"}.get(language, language)
 
 
 def transcript_pdf(title: str, created_at: datetime, language: str, text: str,
@@ -53,7 +60,7 @@ def transcript_pdf(title: str, created_at: datetime, language: str, text: str,
     pdf.multi_cell(0, 9, title or "Transcript", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("DejaVu", "", 10)
     pdf.set_text_color(*MUTED)
-    lang = "Twi, translated into English" if translation else ("English" if language == "en" else language)
+    lang = _language_label(language, translation)
     pdf.cell(0, 6, f"Recorded {when_text(created_at)}  ·  {lang}", new_x="LMARGIN", new_y="NEXT")
     for heading, body in _sections(text, translation, language):
         pdf.ln(5)
@@ -85,7 +92,7 @@ def transcript_docx(title: str, created_at: datetime, language: str, text: str,
     run = label.add_run(f"VIVID TRANSCRIPT{f'  #{number}' if number else ''}")
     run.bold, run.font.size, run.font.color.rgb = True, Pt(9), RGBColor(*MAGENTA)
     doc.add_heading(title or "Transcript", level=0)
-    lang = "Twi, translated into English" if translation else ("English" if language == "en" else language)
+    lang = _language_label(language, translation)
     meta = doc.add_paragraph().add_run(f"Recorded {when_text(created_at)}  ·  {lang}")
     meta.font.size, meta.font.color.rgb = Pt(9.5), RGBColor(*MUTED)
     for heading, body in _sections(text, translation, language):

@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS transcripts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     phone TEXT NOT NULL,
     title TEXT NOT NULL,
-    language TEXT NOT NULL,              -- 'en' or 'tw'
+    language TEXT NOT NULL,              -- 'en', 'tw' or 'mixed' (Twi and English)
     text TEXT NOT NULL,                  -- what was said, as recognised
     translation TEXT,                    -- English translation (Twi recordings)
     created_at TEXT NOT NULL

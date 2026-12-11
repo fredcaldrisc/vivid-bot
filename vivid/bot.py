@@ -229,7 +229,7 @@ class VividBot:
         # Transcriber mode: every recording is transcribed until they say stop (or send something else).
         if user["state"] == "transcribe":
             if self._audio_id(msg):
-                self._transcribe_recording(phone, msg, user["draft"] or {})
+                self._transcribe_recording(phone, msg)
                 return
             if command in TRANSCRIBE_STOP_WORDS:
                 self.db.set_state(phone, "idle")
@@ -242,9 +242,8 @@ class VividBot:
             self.say(phone, "I can only read text messages and voice notes. 🙏")
             return
 
-        if match := TRANSCRIBE_RE.match(command):
-            lang = {"english": "en", "en": "en", "twi": "tw", "tw": "tw"}.get(match.group(1) or "")
-            self._open_transcriber(phone, user, lang)
+        if TRANSCRIBE_RE.match(command):
+            self._open_transcriber(phone, user)
             return
         if command in TRANSCRIPTS_WORDS:
             self._send_transcripts_list(phone)
@@ -354,10 +353,10 @@ class VividBot:
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
-        if action == "tr":  # "tr:en" / "tr:tw": language picked for the transcriber
+        if action == "tr":  # language buttons from the first version of the transcriber
             user = self.db.get_user(phone)
             if user and self.is_subscribed(user):
-                self._open_transcriber(phone, user, raw_id if raw_id in ("en", "tw") else "en")
+                self._open_transcriber(phone, user)
             return
         if action == "tx":  # "tx:pdf:5" / "tx:docx:5": a transcript as a file
             fmt, _, target = raw_id.partition(":")
@@ -572,26 +571,20 @@ class VividBot:
                         "interviews), in *English* or *Twi*. I turn them into text, translate Twi into English, "
                         f"and give you a *PDF* or *Word* document.\n\n{tail}")
 
-    def _open_transcriber(self, phone: str, user: dict, lang: str | None) -> None:
+    def _open_transcriber(self, phone: str, user: dict) -> None:
         if self.plan_of(user) != PREMIUM:
             self._describe_transcriber(phone)
             return
-        if lang is None:
-            self.wa.send_buttons(phone, "🎙️ *Transcriber*: what language is the recording in?",
-                                 [("tr:en", "🇬🇧 English"), ("tr:tw", "🇬🇭 Twi → English")])
-            return
-        self.db.set_state(phone, "transcribe", {"lang": lang})
-        what = "English" if lang == "en" else "Twi (I'll translate it into English)"
-        self.say(phone, f"🎙️ *Transcriber on*: {what}.\n\n"
-                        "Send or forward a voice note, audio file or video. Short or long, I'll type it all out. "
+        self.db.set_state(phone, "transcribe", {})
+        self.say(phone, "🎙️ *Transcriber on.*\n\n"
+                        "Send or forward a voice note, audio file or video, short or long. Speak English, Twi or "
+                        "both: I type it all out, and when I hear Twi I translate it into English. "
                         "Send as many as you like.\n\n"
                         "Send *stop* when you're finished.")
 
-    def _transcribe_recording(self, phone: str, msg: dict, draft: dict) -> None:
-        lang = draft.get("lang", "en")
-        engine = self.english_asr if lang == "en" else self.asr
-        if not engine.enabled:
-            log.error("Transcriber used but no %s speech-to-text is configured", "English" if lang == "en" else "Twi")
+    def _transcribe_recording(self, phone: str, msg: dict) -> None:
+        if not (self.english_asr.enabled or self.asr.enabled):
+            log.error("Transcriber used but no speech-to-text is configured (OPENAI_API_KEY / ASR_URL+ASR_KEY)")
             self.say(phone, "Sorry, the transcriber isn't available right now. Please try again later. 🙏")
             return
         self.say(phone, "⏳ Transcribing… long recordings can take a minute or two.")
@@ -601,33 +594,50 @@ class VividBot:
             log.exception("Could not download recording for transcription")
             self.say(phone, "Sorry, I couldn't download that recording. Please send it again. 🙏")
             return
-        text = engine.transcribe(content, mime, lang)
+
+        # 1. Hear it: the general engine first (language detected automatically), the Twi engine as backup.
+        text, twi_engine_used = None, False
+        if self.english_asr.enabled:
+            text = self.english_asr.transcribe(content, mime, None)
+        if not text and self.asr.enabled:
+            text, twi_engine_used = self.asr.transcribe(content, mime, "tw"), True
         if not text:
-            self.say(phone, "Sorry, I couldn't make out any speech in that recording. "
-                            "Check the language (send *transcribe* to change it) and try again. 🙏")
+            self.say(phone, "Sorry, I couldn't make out any speech in that recording. Please try again. 🙏")
             return
+
+        # 2. Is there Twi in it?
+        language, title = ("tw" if twi_engine_used else "en"), ""
+        try:
+            found = self.ai.detect_language(text)
+            language, title = found.language, found.title
+        except AIError:
+            log.exception("Language detection failed")
+        log.info("Transcribed a recording (%d chars, language %s)", len(text), language)
+
+        # 3. Mainly Twi: the Twi engine hears Twi better, so use its words when it's set up.
+        if language == "tw" and not twi_engine_used and self.asr.enabled:
+            text = self.asr.transcribe(content, mime, "tw") or text
+
+        # 4. Translate any Twi into English.
         translation = None
-        if lang == "tw":
+        if language in ("tw", "mixed"):
             try:
                 translation = self.ai.translate_to_english(text)
             except AIError:
-                log.exception("Twi translation failed; keeping the Twi transcript only")
-        try:
-            title = self.ai.transcript_title(translation or text)
-        except AIError:
-            title = " ".join((translation or text).split()[:6])
-        transcript_id = self.db.add_transcript(phone, title or "Transcript", lang, text, translation)
-        self._show_transcript(phone, transcript_id, fresh=True)
+                log.exception("Twi translation failed; keeping the transcript only")
+        title = title or " ".join((translation or text).split()[:6]) or "Transcript"
+        transcript_id = self.db.add_transcript(phone, title, language, text, translation)
+        self._show_transcript(phone, transcript_id)
 
-    def _show_transcript(self, phone: str, transcript_id: int, fresh: bool = False) -> None:
+    def _show_transcript(self, phone: str, transcript_id: int) -> None:
         t = self.db.get_transcript(phone, transcript_id)
         if not t:
             self.say(phone, "I couldn't find that transcript. Reply *transcripts* to see yours.")
             return
         body = t["translation"] or t["text"]
-        label = "Twi → English" if t["translation"] else ("English" if t["language"] == "en" else "Twi")
-        if t["language"] == "tw" and not t["translation"]:
-            label += " (translation unavailable just now)"
+        label = {"en": "English", "tw": "Twi → English", "mixed": "Twi & English → English"}.get(t["language"], "")
+        if t["language"] in ("tw", "mixed") and not t["translation"]:
+            label = "Twi (translation unavailable just now)"
         limit = 3400
         shown = body if len(body) <= limit else body[:limit].rsplit(" ", 1)[0] + " …\n\n_(Full text in the PDF or Word file.)_"
         self.say(phone, f"📝 *Transcript #{t['id']}: {t['title']}*\n_{label}_\n\n{shown}")
@@ -668,7 +678,7 @@ class VividBot:
         lines = ["🎙️ *Your transcripts*"]
         for t in items:
             when = parse_iso(t["created_at"]).astimezone(self.tz)
-            flag = " · Twi→English" if t["language"] == "tw" else ""
+            flag = " · Twi→English" if t["language"] in ("tw", "mixed") else ""
             lines.append(f"#{t['id']} · {t['title']} · {when:%d %b}{flag}")
         lines.append("\nReply *transcript <number>* to read one, *download transcript <number>* for a PDF or "
                      "Word file, or *delete transcript <number>*.")
@@ -1143,8 +1153,8 @@ class VividBot:
                if self.premium_enabled else "")
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
               "sticky note. If it mentions a date or time, I set the reminder for you too.\n"
-            + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English or Twi; "
-              "I type them out (Twi translated into English) as a PDF or Word document.\n\n"
+            + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English, Twi or both; "
+              "I type them out, translate any Twi into English, and give you a PDF or Word document.\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
               "*download notes* · *delete note 3* · *done* · "
               "*cancel 3* · *status* · *transcribe* · *transcripts* · "

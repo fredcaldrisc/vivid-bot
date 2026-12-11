@@ -51,11 +51,19 @@ Examples:
 -> Time to call driver Kwame to ask him to go and service the truck after his trip."""
 
 
-TITLE_SYSTEM = """You give a short title (2 to 6 words, in English) to a transcript of a voice recording,
-e.g. "Lecture on cell biology", "Meeting with suppliers", "Voice note about rent". Title only."""
+DETECT_SYSTEM = """You look at the transcript of a voice recording made in Ghana. Speech recognition may have
+been run as if the speech were English, so Twi (Akan) speech can appear as misspelt or odd-looking words
+(e.g. "mepa wo kyew", "me pe se", "yebe ko", "ete sen", "medaase", "enne"), sometimes mixed with English.
+
+Return:
+- language: "en" if the speaker speaks English only; "tw" if they mainly speak Twi; "mixed" if they
+  speak both Twi and English (code-switching). A Twi name or greeting inside English speech is still "en".
+- title: a short English title for the recording, 2 to 6 words (e.g. "Lecture on cell biology",
+  "Meeting with suppliers", "Voice note about rent")."""
 
 TRANSLATE_SYSTEM = """You translate transcripts of Twi (Akan) speech from Ghana into clear, natural English.
-The transcript comes from speech recognition, so it may have missing punctuation or misheard words:
+The speaker may switch between Twi and English. The transcript comes from speech recognition, so it may
+have missing punctuation or misheard words, and Twi may be spelt as if it were English:
 translate the intended meaning faithfully, keep names, numbers and places, add sensible punctuation
 and paragraph breaks, and do not summarise or leave anything out. English words already in the text
 stay as they are. Reply with the English translation only, no notes."""
@@ -63,7 +71,8 @@ stay as they are. Reply with the English translation only, no notes."""
 TRANSLATE_CHUNK_CHARS = 6000
 
 
-class Title(BaseModel):
+class Detection(BaseModel):
+    language: Literal["en", "tw", "mixed"]
     title: str
 
 
@@ -124,8 +133,11 @@ class ReminderAI:
         content = f"Task: {task}\nVivid description from the user:\n{vivid_description}"
         return self._parse(REWRITE_SYSTEM, content, Rewrite).message.strip()
 
-    def transcript_title(self, text: str) -> str:
-        return self._parse(TITLE_SYSTEM, text[:3000], Title).title.strip()[:80]
+    def detect_language(self, text: str) -> Detection:
+        """Is this transcript English, Twi, or both? Also gives it a short title."""
+        found = self._parse(DETECT_SYSTEM, text[:4000], Detection)
+        found.title = found.title.strip()[:80]
+        return found
 
     def translate_to_english(self, twi_text: str) -> str:
         """Translates a Twi transcript of any length, a few thousand characters at a time."""

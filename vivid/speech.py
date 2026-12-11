@@ -70,7 +70,7 @@ class Transcriber:
 
 
 class OpenAITranscriber:
-    """English transcription with OpenAI. Falls back to whisper-1 if the chosen model rejects a
+    """Transcription with OpenAI (detects the language itself). Falls back to whisper-1 if the chosen model rejects a
     recording (for example because it is too long for that model)."""
 
     URL = "https://api.openai.com/v1/audio/transcriptions"
@@ -85,16 +85,20 @@ class OpenAITranscriber:
     def enabled(self) -> bool:
         return bool(self.api_key)
 
-    def _request(self, audio: bytes, mime: str, model: str, lang: str) -> requests.Response:
+    def _request(self, audio: bytes, mime: str, model: str, lang: str | None) -> requests.Response:
+        data = {"model": model, "response_format": "json"}
+        if lang:
+            data["language"] = lang
         return requests.post(
             self.URL,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            data={"model": model, "language": lang, "response_format": "json"},
+            data=data,
             files={"file": (f"recording.{extension_for(mime)}", audio, mime.split(";")[0])},
             timeout=self.timeout,
         )
 
-    def transcribe(self, audio: bytes, mime: str, lang: str = "en") -> str | None:
+    def transcribe(self, audio: bytes, mime: str, lang: str | None = None) -> str | None:
+        """lang=None lets OpenAI detect the language itself."""
         if not self.enabled:
             return None
         if len(audio) > self.MAX_BYTES:

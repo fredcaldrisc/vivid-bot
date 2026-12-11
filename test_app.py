@@ -997,17 +997,19 @@ class FakeSpeech:
     def __init__(self, text):
         self.text, self.calls = text, []
 
-    def transcribe(self, audio, mime, lang="en"):
+    def transcribe(self, audio, mime, lang=None):
         self.calls.append(lang)
         return self.text
 
 
-def _transcriber_bot(env, english="Good morning class. Today we study cells.", twi="Mepa wo kyɛw, ɛnnɛ yɛbɛka sukuu ho asɛm."):
+def _transcriber_bot(env, heard="Good morning class. Today we study cells.", language="en",
+                     twi="Mepa wo kyɛw, ɛnnɛ yɛbɛka sukuu ho asɛm."):
+    from vivid.ai import Detection
     client, bot, wa = env
-    bot.english_asr = FakeSpeech(english)
+    bot.english_asr = FakeSpeech(heard)
     bot.asr = FakeSpeech(twi)
     bot.ai.translate_to_english = lambda text: "Please, today we will talk about school."
-    bot.ai.transcript_title = lambda text: "Class on cells"
+    bot.ai.detect_language = lambda text: Detection(language=language, title="Class on cells")
     return client, bot, wa
 
 
@@ -1023,13 +1025,13 @@ def test_transcriber_english_with_pdf_and_word(env):
     client, bot, wa = _transcriber_bot(env)
     bot.extend_subscription(PHONE, plan="premium")
     webhook(client, text_msg("Transcribe"))
-    assert wa.sent[-1][0] == "buttons" and [b[0] for b in wa.sent[-1][3]] == ["tr:en", "tr:tw"]
-    webhook(client, button_msg("tr:en"))
+    assert "Transcriber on" in wa.last_text() and wa.sent[-1][0] == "text"  # no language question
     assert bot.db.get_user(PHONE)["state"] == "transcribe"
     webhook(client, voice_msg())
-    assert bot.english_asr.calls == ["en"]
+    assert bot.english_asr.calls == [None] and bot.asr.calls == []   # language detected automatically
     shown = [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
-    assert "Class on cells" in shown and "Today we study cells." in shown
+    assert "Class on cells" in shown and "Today we study cells." in shown and "_English_" in shown
+    assert bot.db.list_transcripts(PHONE)[0]["translation"] is None
     assert [b[0] for b in wa.sent[-1][3]] == ["tx:pdf:1", "tx:docx:1"]
     webhook(client, button_msg("tx:pdf:1"))
     assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".pdf") and wa.pdfs
@@ -1048,12 +1050,13 @@ def test_transcriber_english_with_pdf_and_word(env):
     assert len(bot.db.list_transcripts(PHONE)) == 1
 
 
-def test_transcriber_twi_is_translated_into_english(env):
-    client, bot, wa = _transcriber_bot(env)
+def test_transcriber_detects_twi_and_translates_it(env):
+    client, bot, wa = _transcriber_bot(env, heard="mepa wo kyew enne yebe ka sukuu ho asem", language="tw")
     bot.extend_subscription(PHONE, plan="premium")
-    webhook(client, text_msg("transcribe twi"))
+    webhook(client, text_msg("transcribe"))
     webhook(client, voice_msg())
-    assert bot.asr.calls == ["tw"] and bot.english_asr.calls == []
+    # Heard as unknown language, recognised as Twi, re-heard by the Twi engine, translated.
+    assert bot.english_asr.calls == [None] and bot.asr.calls == ["tw"]
     t = bot.db.list_transcripts(PHONE)[0]
     assert t["language"] == "tw" and t["text"].startswith("Mepa") and t["translation"].startswith("Please")
     shown = [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
@@ -1062,10 +1065,30 @@ def test_transcriber_twi_is_translated_into_english(env):
     assert wa.pdfs[-1][:5] == b"%PDF-"
 
 
+def test_transcriber_mixed_twi_and_english_is_translated(env):
+    client, bot, wa = _transcriber_bot(env, heard="So the meeting, ɛbɛyɛ nnɔnum, please be on time", language="mixed")
+    bot.asr.enabled = False   # works with the general engine alone too
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, text_msg("transcribe"))
+    webhook(client, voice_msg())
+    t = bot.db.list_transcripts(PHONE)[0]
+    assert t["language"] == "mixed" and t["text"].startswith("So the meeting") and t["translation"]
+    assert "Twi & English → English" in [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
+
+
+def test_transcriber_uses_twi_engine_when_general_engine_missing(env):
+    client, bot, wa = _transcriber_bot(env, language="tw")
+    bot.english_asr.enabled = False
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, text_msg("transcribe"))
+    webhook(client, voice_msg())
+    assert bot.asr.calls == ["tw"] and bot.db.list_transcripts(PHONE)[0]["translation"]
+
+
 def test_transcriber_without_engine_says_unavailable(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE, plan="premium")
-    webhook(client, text_msg("transcribe english"))
+    webhook(client, text_msg("transcribe"))
     webhook(client, voice_msg())
     assert "isn't available" in wa.last_text()
     assert bot.db.list_transcripts(PHONE) == []
