@@ -34,6 +34,9 @@ class FakeWhatsApp:
             return self._record("text", to, text, reply_to)
         return self._record("text", to, text)
 
+    def show_typing(self, message_id):
+        self.typing = getattr(self, "typing", []) + [message_id]
+
     def send_reaction(self, to, message_id, emoji):
         return self._record("reaction", to, message_id, emoji)
 
@@ -1190,3 +1193,37 @@ def test_calendar_picture_highlights_the_day():
     assert img.width == 1080
     friday_blue = DAY_COLOURS[4]
     assert img.getcolors(1 << 20) and dict((c, n) for n, c in img.getcolors(1 << 20)).get(friday_blue, 0) > 5000   # the 18th is filled in Friday's colour
+
+
+def test_typing_shows_as_soon_as_a_message_arrives(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    msg = text_msg("list")
+    webhook(client, msg)
+    assert wa.typing == [msg["id"]]
+
+
+def test_quick_jobs_use_the_fast_model_and_translation_the_main_one():
+    from types import SimpleNamespace
+    from vivid.ai import ReminderAI, Understanding
+
+    class FakeClient:
+        def __init__(self):
+            self.models = []
+            self.messages = self
+
+        def parse(self, **kw):
+            self.models.append(kw["model"])
+            out = Understanding(intent="chat", title="Hi", task="", who="", due_local="", language="en")
+            return SimpleNamespace(stop_reason="end_turn", parsed_output=out)
+
+        def create(self, **kw):
+            self.models.append(kw["model"])
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Hello")])
+
+    fake = FakeClient()
+    ai = ReminderAI("claude-opus-5-5", client=fake, fast_model="claude-haiku-5-5")
+    from datetime import datetime
+    ai.understand("hi", datetime.now())
+    ai.translate_to_english("Maakye")
+    assert fake.models == ["claude-haiku-5-5", "claude-opus-5-5"]

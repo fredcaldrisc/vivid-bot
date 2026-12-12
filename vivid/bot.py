@@ -18,6 +18,7 @@ import logging
 import re
 import uuid
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -145,6 +146,7 @@ class VividBot:
         self.premium_enabled = premium_enabled
         self.trial_days = trial_days
         self.english_asr = english_asr or OpenAITranscriber("")
+        self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="vivid-work")  # pictures in parallel
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
 
     # ------------------------------------------------------------------ inbound
@@ -175,6 +177,8 @@ class VividBot:
         phone = msg["from"]
         if not self.db.mark_processed(msg["id"]):
             return
+        if hasattr(self.wa, "show_typing"):
+            self.wa.show_typing(msg["id"])  # they see "typing…" straight away
         with self._locks[phone]:
             self._handle(phone, msg, name)
 
@@ -456,18 +460,24 @@ class VividBot:
             reminder_at = parse_iso(reminder["due_at"]).astimezone(self.tz)
         return parse_iso(note["created_at"]).astimezone(self.tz), reminder_at
 
-    def _send_note(self, phone: str, note: dict, caption: str = "") -> None:
-        """Sends a note as sticky-note picture(s), however long: one picture for most notes, a few
-        numbered pages (1/3, 2/3...) for very long ones. Falls back to a text card if pictures fail."""
+    def _note_pictures(self, note: dict) -> list[str]:
+        """Draws a note and uploads its page(s); returns the media ids."""
         saved_at, reminder_at = self._note_times(note)
+        pages = render_sticky_note_pngs(note["title"], note["body"], saved_at, reminder_at, note["id"])
+        return [self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}-{i + 1}.png")
+                for i, png in enumerate(pages)]
+
+    def _send_note(self, phone: str, note: dict, caption: str = "", ready=None) -> None:
+        """Sends a note as sticky-note picture(s), however long: one picture for most notes, a few
+        numbered pages (1/3, 2/3...) for very long ones. Falls back to a text card if pictures fail.
+        `ready` is a future of already-uploaded pictures (see _send_notes_fast)."""
         try:
-            pages = render_sticky_note_pngs(note["title"], note["body"], saved_at, reminder_at, note["id"])
-            media_ids = [self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}-{i + 1}.png")
-                         for i, png in enumerate(pages)]
+            media_ids = ready.result() if ready else self._note_pictures(note)
             for i, media_id in enumerate(media_ids):
                 self.wa.send_image(phone, media_id, caption if i == len(media_ids) - 1 else "")
         except Exception:
             log.exception("Could not send sticky-note picture %s; sending text instead", note["id"])
+            saved_at, reminder_at = self._note_times(note)
             lines = [f"📌 *{note['title']}*", note["body"], "", f"🗓 Saved {when_text(saved_at)}"]
             if reminder_at:
                 lines.append(f"🔔 Reminder {when_text(reminder_at)}")
@@ -500,10 +510,13 @@ class VividBot:
 
     def _send_notes_pictures(self, phone: str, notes: list[dict]) -> None:
         """Sends notes as pictures to save in the phone's gallery (photos)."""
-        notes = notes[-20:]  # a sensible batch; older ones are in the PDF
-        for i, note in enumerate(notes):
-            last = i == len(notes) - 1
-            self._send_note(phone, note, GALLERY_HINT if last else "")
+        self._send_notes_fast(phone, notes[-20:], GALLERY_HINT)  # a sensible batch; older ones are in the PDF
+
+    def _send_notes_fast(self, phone: str, notes: list[dict], last_caption: str = "") -> None:
+        """Draws and uploads all the notes at once, then sends them in order."""
+        ready = [self._pool.submit(self._note_pictures, n) for n in notes]
+        for i, (note, job) in enumerate(zip(notes, ready)):
+            self._send_note(phone, note, last_caption if i == len(notes) - 1 else "", ready=job)
 
     def notes_pdf_file(self, notes: list[dict]) -> tuple[str, bytes]:
         """(filename, PDF bytes) for one or more sticky notes."""
@@ -578,10 +591,7 @@ class VividBot:
             self.say(phone, "\n".join(lines))
             return
         self.say(phone, f"📌 *Sticky notes from {when.label}* ({count}):")
-        for i, n in enumerate(notes):
-            last = i == len(notes) - 1
-            self._send_note(phone, n, "Reply *download note <number>* to save one, or *notes* for your latest."
-                            if last else "")
+        self._send_notes_fast(phone, notes, "Reply *download note <number>* to save one, or *notes* for your latest.")
 
     def _delete_note(self, phone: str, note_id: int) -> None:
         note = self.db.delete_note(phone, note_id)
@@ -823,6 +833,8 @@ class VividBot:
             vivid_text = msg["text"]["body"]
             vivid_kind = "text"
 
+        # Draw and upload the calendar while Claude words the reminder.
+        calendar_job = self._pool.submit(self._calendar_media, due.astimezone(self.tz), task, "REMINDER")
         reminder_text = f"Time to {task}." if draft.get("language") != "tw" else f"Bere aso: {task}."
         if vivid_text:
             try:
@@ -851,7 +863,7 @@ class VividBot:
             phone,
             f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{voice}",
             [(f"cancel:{reminder_id}", "🗑️ Cancel")],
-            image_id=self._calendar_media(when, task, f"REMINDER #{reminder_id}"),
+            image_id=calendar_job.result(),
         )
 
     def _calendar_media(self, when: datetime, task: str, label: str = "") -> str | None:

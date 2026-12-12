@@ -65,7 +65,7 @@ def build_bot(settings: Settings) -> VividBot:
     return VividBot(
         db=Database(str(db_path)),
         whatsapp=WhatsApp(settings.whatsapp_token, settings.phone_number_id, settings.graph_version),
-        ai=ReminderAI(settings.anthropic_model),
+        ai=ReminderAI(settings.anthropic_model, fast_model=settings.anthropic_fast_model),
         transcriber=Transcriber(settings.asr_url, settings.asr_key),
         payments=Paystack(settings.paystack_secret, callback),
         sms=ArkeselSMS(settings.arkesel_api_key, settings.sms_sender),

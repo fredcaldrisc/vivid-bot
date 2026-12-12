@@ -58,7 +58,7 @@ People whose trial or subscription has ended get a payment link instead.
 5. Subscribe the webhook to the **`messages`** field. That one subscription also carries the delivered/read statuses the SMS fallback relies on.
 
 ### 2. Claude
-Get an API key at console.anthropic.com and set `ANTHROPIC_API_KEY`. The model is `claude-opus-5-5`, run at low effort because these are short extraction jobs.
+Get an API key at console.anthropic.com and set `ANTHROPIC_API_KEY`. Speed: the quick jobs people wait on (reading each message, wording reminders, spotting Twi) use `ANTHROPIC_FAST_MODEL` (default `claude-haiku-5-5`, low effort); Twi translation uses `ANTHROPIC_MODEL` (default `claude-opus-5-5`). VIVID also shows WhatsApp's "typing…" the moment a message arrives, and draws and uploads pictures in parallel.
 
 ### 3. Voice notes in Twi (optional, recommended)
 Claude can't listen to audio, so voice notes are transcribed only to find the task and the time. The recording itself is what gets replayed. Register at the GhanaNLP developer portal for the **Khaya ASR** API, then set `ASR_URL` and `ASR_KEY`.

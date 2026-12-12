@@ -42,6 +42,10 @@ class Settings:
 
     # Claude
     anthropic_model: str = field(default_factory=lambda: os.environ.get("ANTHROPIC_MODEL", "claude-opus-5-5"))
+    # The quick jobs people wait on (reading each message, wording reminders). Set to the same value as
+    # ANTHROPIC_MODEL to use one model for everything.
+    anthropic_fast_model: str = field(
+        default_factory=lambda: os.environ.get("ANTHROPIC_FAST_MODEL", "claude-haiku-5-5"))
 
     # Speech-to-text for voice notes (GhanaNLP Khaya handles Twi and English)
     asr_url: str = field(default_factory=lambda: os.environ.get("ASR_URL", ""))

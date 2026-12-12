@@ -33,6 +33,18 @@ class WhatsApp:
         messages = resp.json().get("messages") or [{}]
         return messages[0].get("id")
 
+    def show_typing(self, message_id: str) -> None:
+        """Marks their message read (blue ticks) and shows "typing…" until our reply arrives (max ~25 s)."""
+        try:
+            requests.post(
+                f"{self.base}/{self.phone_number_id}/messages",
+                json={"messaging_product": "whatsapp", "status": "read", "message_id": message_id,
+                      "typing_indicator": {"type": "text"}},
+                headers=self._auth, timeout=5,
+            )
+        except requests.RequestException:
+            log.debug("Typing indicator failed", exc_info=True)
+
     def send_text(self, to: str, text: str, reply_to: str | None = None) -> str | None:
         """`reply_to` (a wamid) makes WhatsApp show that message quoted above this one."""
         payload = {"to": to, "type": "text", "text": {"body": text[:4096]}}

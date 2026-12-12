@@ -98,14 +98,16 @@ class AIError(RuntimeError):
 
 
 class ReminderAI:
-    def __init__(self, model: str = "claude-opus-5-5", client: anthropic.Anthropic | None = None):
-        self.model = model
+    def __init__(self, model: str = "claude-opus-5-5", client: anthropic.Anthropic | None = None,
+                 fast_model: str = "claude-haiku-5-5"):
+        self.model = model            # translation, where quality matters most
+        self.fast_model = fast_model  # the quick jobs the person waits on: reading messages, wording reminders
         self.client = client or anthropic.Anthropic()
 
     def _parse(self, system: str, user_content: str, schema: type[BaseModel]):
         try:
             response = self.client.messages.parse(
-                model=self.model,
+                model=self.fast_model or self.model,
                 max_tokens=2000,
                 system=system,
                 output_config={"effort": "low"},
