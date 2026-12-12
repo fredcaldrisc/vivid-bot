@@ -146,6 +146,10 @@ def privacy_page() -> str:
   <li><b>Delivery and status information</b>: whether a reminder was delivered, read, marked Done or Missed.</li>
   <li><b>Subscription and payment records</b>: a payment reference and the dates your subscription is active.
       We never see or store your card or mobile-money details; the payment provider handles those.</li>
+  <li><b>Numbers you share with us</b>: when you set a reminder for someone else, add someone to a group,
+      invite a friend or buy a gift, we keep the number you give. {BOT_NAME} never messages that person
+      until they contact {BOT_NAME} themselves (for reminders and groups, by sending the code you forwarded),
+      and they can reply <b>stop others</b> at any time to stop all reminders set by other people.</li>
 </ul>
 
 <h2>How we use it</h2>
@@ -173,7 +177,7 @@ accounting records.</p>
 
 <h2>Deleting your data</h2>
 <p>Send <b>delete my data</b> to {BOT_NAME} on WhatsApp and confirm with <b>DELETE ALL</b>. This removes your
-profile, all reminders, sticky notes, transcripts and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.
+profile, all reminders (including ones you set for others), groups, sticky notes, transcripts and all saved voice notes straight away. Details: <a href="/data-deletion">Delete your data</a>.
 We keep only a scrambled code made from your number, used for one thing: making sure the free trial is
 used once per number.</p>
 

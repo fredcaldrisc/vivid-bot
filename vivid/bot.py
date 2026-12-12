@@ -31,6 +31,7 @@ from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
 from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, PRESETS
 from .repeat import LABELS as REPEAT_LABELS, next_occurrence
+from .brief import line_for
 from .reportcard import Week, render_report_card
 from .themes import THEMES, UNIVERSITIES, find_theme
 from .snooze import parse_snooze
@@ -53,6 +54,24 @@ HISTORY_DAYS = 7
 
 HELP_WORDS = {"help", "menu", "start", "hi", "hello", "hey", "boa me", "mmoa"}
 LIST_WORDS = {"list", "my reminders", "reminders", "history"}
+# Sharing: "remind Kofi 0241234567 to pay rent Friday 6pm", "remind choir to rehearse Saturday 4pm".
+OTHER_RE = re.compile(r"^remind\s+(?!me\b|myself\b|us\b)(.+?)\s+(?:to|that|about|of)\s+(.+)$", re.I)
+GH_PHONE_RE = re.compile(r"(?:\+?233|0)[\s-]?(\d{2})[\s-]?(\d{3})[\s-]?(\d{4})")
+ACCEPT_RE = re.compile(r"^(?:ok|okay|join|accept|yes)\s+vivid\s+([a-z0-9]{5})\b")
+REF_RE = re.compile(r"\(invite ([a-z0-9]{6})\)")
+NEW_GROUP_RE = re.compile(r"^(?:new|create|make|start)\s+(?:a\s+)?group\s+(?:called\s+)?(.+)$")
+DELETE_GROUP_RE = re.compile(r"^(?:delete|remove)\s+group\s+(.+)$")
+GIFT_RE = re.compile(r"^gift\s+(?:(standard|premium)\s+)?(?:to\s+)?(.+)$")
+GROUPS_WORDS = {"groups", "my groups", "group", "group reminders"}
+STOP_OTHERS_WORDS = {"stop others", "stop reminders from others", "leave groups", "leave all groups"}
+INVITE_WORDS = {"invite", "refer", "share", "invite friends", "share vivid", "refer a friend", "free week"}
+GIFT_WORDS = {"gift", "gift vivid", "gift a subscription", "buy for someone"}
+BRIEF_MENU_WORDS = {"morning brief", "brief", "daily brief", "morning", "good morning brief"}
+BRIEF_BIBLE_WORDS = {"morning brief bible", "morning brief verse", "brief bible", "bible verse", "daily verse",
+                     "morning verse", "morning brief on"}
+BRIEF_MOTIVATION_WORDS = {"morning brief motivation", "brief motivation", "motivation", "daily motivation",
+                          "morning motivation"}
+BRIEF_OFF_WORDS = {"morning brief off", "brief off", "stop morning brief", "stop brief", "no morning brief"}
 THEME_WORDS = {"themes", "theme", "colours", "colors", "change theme", "change colour", "change color", "styles"}
 THEME_RE = re.compile(r"^(?:theme|style)\s+(.+)$")                      # "theme kente", "theme knust"
 THEME_AFTER_RE = re.compile(r"^(.+?)\s+(?:theme|colours?|colors?)$")      # "knust colours" (only if it's a theme)
@@ -152,6 +171,8 @@ class VividBot:
         premium_enabled: bool = True,
         trial_days: int = 7,
         english_asr: OpenAITranscriber | None = None,
+        referral_days: int = 7,
+        morning_template: str = "",
     ):
         self.db = db
         self.wa = whatsapp
@@ -172,6 +193,8 @@ class VividBot:
         self.owner_numbers = frozenset(owner_numbers)
         self.premium_enabled = premium_enabled
         self.trial_days = trial_days
+        self.referral_days = referral_days
+        self.morning_template = morning_template
         self.english_asr = english_asr or OpenAITranscriber("")
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="vivid-work")  # pictures in parallel
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
@@ -242,9 +265,21 @@ class VividBot:
             )
             return
 
+        # Accepting someone's reminders (or joining a group) works without a subscription.
+        if match := ACCEPT_RE.match(command):
+            self._accept_invite(phone, user, match.group(1))
+            return
+        invited = False
+        if match := REF_RE.search(command):
+            invited = self._note_referral(phone, user, match.group(1))
+        if user.get("gift_note") and self.is_subscribed(user):
+            self._show_gift(phone, user)
+            if invited or command in HELP_WORDS or "gift" in command:
+                return
+
         if not self.is_subscribed(user) and self._start_trial(phone, user):
             user = self.db.get_user(phone)
-            if command in HELP_WORDS or kind not in ("text", "audio"):
+            if invited or command in HELP_WORDS or kind not in ("text", "audio"):
                 return  # the welcome already explains what to do
             # Otherwise carry on: their first message may already be a reminder.
 
@@ -335,6 +370,45 @@ class VividBot:
         if command in LIST_WORDS:
             self._send_list(phone)
             return
+        if command in INVITE_WORDS:
+            self._send_invite(phone, user)
+            return
+        if command in GIFT_WORDS:
+            self.say(phone, "🎁 *Gift VIVID* to someone: send *gift* and their WhatsApp number, e.g. "
+                            "*gift 0241234567*. You pay, they get "
+                            f"{self.plans[STANDARD].days} days of {PRODUCT_NAME}.")
+            return
+        if match := GIFT_RE.match(command):
+            self._start_gift(phone, match.group(2), match.group(1))
+            return
+        if command in BRIEF_MENU_WORDS:
+            self.wa.send_buttons(phone, "🌅 *Morning brief* at 6am: today's reminders, plus a line to start the day.",
+                                 [("brief:bible", "📖 Bible verse"), ("brief:motivation", "💪 Motivation"),
+                                  ("brief:off", "Off")])
+            return
+        if command in BRIEF_BIBLE_WORDS | BRIEF_MOTIVATION_WORDS | BRIEF_OFF_WORDS:
+            self._set_brief(phone, "off" if command in BRIEF_OFF_WORDS else
+                            "bible" if command in BRIEF_BIBLE_WORDS else "motivation")
+            return
+        if command in GROUPS_WORDS:
+            self._send_groups(phone)
+            return
+        if match := NEW_GROUP_RE.match(command):
+            self._new_group(phone, user, match.group(1))
+            return
+        if match := DELETE_GROUP_RE.match(command):
+            name = match.group(1).strip()
+            self.say(phone, f"🗑️ Group *{name}* deleted." if self.db.delete_group(phone, name)
+                     else "I couldn't find that group. Send *groups* to see yours.")
+            return
+        if command in STOP_OTHERS_WORDS:
+            self.db.leave_circles(phone)
+            self.say(phone, "🔕 Done. Nobody else can set reminders for you now, and the ones they set are "
+                            "cancelled. Your own reminders are untouched.")
+            return
+        if user["state"] == "idle" and (match := OTHER_RE.match(text)):
+            if self._remind_others(phone, user, match.group(1), match.group(2)):
+                return
         if command in THEME_WORDS:
             self._send_themes(phone)
             return
@@ -446,6 +520,9 @@ class VividBot:
             if minutes.isdigit() and target.isdigit():
                 self._snooze(phone, int(target), self.now_local() + timedelta(minutes=int(minutes)))
             return
+        if action == "brief" and raw_id in ("bible", "motivation", "off"):
+            self._set_brief(phone, raw_id)
+            return
         if action == "gh" and raw_id in PRESETS_BY_KEY:  # a quick reminder picked from the list
             p = PRESETS_BY_KEY[raw_id]
             self.db.set_state(phone, "awaiting_time", {"task": p.task, "who": "", "preset": p.key,
@@ -521,6 +598,7 @@ class VividBot:
                     marked += 1
                 except Exception:
                     log.warning("Could not put ✅ on a message of reminder %s", reminder_id, exc_info=True)
+            self._tell_setter(phone, reminder_id)
             auntie = (self.db.get_user(phone) or {}).get("personality") == "auntie"
             if not marked:
                 self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
@@ -1133,6 +1211,10 @@ class VividBot:
             self.send_weekly_reports()
         except Exception:
             log.exception("Weekly report cards failed")
+        try:
+            self.send_morning_briefs()
+        except Exception:
+            log.exception("Morning briefs failed")
         return fired
 
     def fire_due(self) -> int:
@@ -1173,7 +1255,7 @@ class VividBot:
         if nxt is None:
             return
         keep = ("phone", "task", "who", "casual_text", "vivid_kind", "vivid_text", "reminder_text", "audio_path",
-                "audio_mime", "repeat")
+                "audio_mime", "repeat", "from_phone")
         self.db.add_reminder(**{k: r.get(k) for k in keep}, due_at=iso(nxt))
 
     def _deliver(self, r: dict, again: bool = False) -> str | None:
@@ -1393,8 +1475,13 @@ class VividBot:
         if not result:
             return False
         phone, plan_key = result
+        payment = self.db.get_payment(reference) or {}
+        if payment.get("gift_to"):
+            self._deliver_gift(phone, payment["gift_to"], plan_key)
+            return True
         until = self.extend_subscription(phone, plan=plan_key)
         plan = self.plans.get(plan_key, self.plans[STANDARD])
+        self._reward_referrer(phone)
         try:
             self.wa.send_text(
                 phone,
@@ -1406,6 +1493,297 @@ class VividBot:
         return True
 
     # ------------------------------------------------------------------ helpers
+    # ---------------------------------------------------------------- sharing
+    def _first_name(self, user: dict | None, fallback: str = "A friend") -> str:
+        name = ((user or {}).get("name") or "").strip()
+        return name.split()[0] if name else fallback
+
+    @staticmethod
+    def _new_code(length: int = 5) -> str:
+        alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"    # no 0/O, 1/I/L
+        return "".join(alphabet[b % len(alphabet)] for b in uuid.uuid4().bytes[:length])
+
+    def _remind_others(self, phone: str, user: dict, who: str, rest: str) -> bool:
+        """"remind Kofi 0241234567 to pay rent Friday 6pm" / "remind choir to rehearse Saturday 4pm".
+        Returns False if it isn't really about someone else (then it's handled as a normal message)."""
+        from .site import whatsapp_link
+
+        number = None
+        if m := GH_PHONE_RE.search(who):
+            number = "233" + "".join(m.groups())
+            who = (who[:m.start()] + who[m.end():]).strip()
+        label = re.sub(r"^(?:the|my|our)\s+", "", who.strip(), flags=re.I).strip() or (number or "")
+        group = None if number else self.db.group_invite(phone, label)
+        known = None if group else self.db.circle_member(phone, label, number or "")
+        if not (group or known or number):
+            if len(label.split()) > 3:
+                return False      # e.g. "remind the whole office about..." without a number: treat normally
+            self.say(phone, f"📱 What's *{label}*'s WhatsApp number? Send it like this:\n"
+                            f"_remind {label} 0241234567 to {rest}_")
+            return True
+        if number == phone:
+            return False
+
+        try:
+            result = self.ai.understand(f"Remind me to {rest}", self.now_local())
+        except AIError:
+            self.say(phone, "Sorry, I couldn't read that. Try again in a moment. 🙏")
+            return True
+        due = self._to_utc(result.due_local) if result.due_local else None
+        if due is None:
+            self.say(phone, f"⏰ When? e.g. _remind {label} to {rest} on Friday 6pm_")
+            return True
+        if due <= utcnow():
+            self.say(phone, "⏳ That time has passed. Send a future time.")
+            return True
+        task = result.task or rest
+        repeat = None if result.repeat == "none" else result.repeat
+        sender = self._first_name(user)
+        message = f"👋 {sender} asked me to remind you: {task}."
+        when = fmt_time(due.astimezone(self.tz))
+        again = f" · 🔁 {REPEAT_LABELS[repeat]}" if repeat in REPEAT_LABELS else ""
+
+        def add(member: str, status: str = "pending", code: str | None = None) -> int:
+            return self.db.add_reminder(phone=member, task=task, vivid_kind="text", vivid_text=None,
+                                        reminder_text=message, due_at=iso(due), repeat=repeat, from_phone=phone,
+                                        status=status, invite_code=code)
+
+        if group:
+            members = self.db.group_members(phone, group["label"])
+            for member in members:
+                add(member)
+            add(phone)
+            if not members:
+                self.say(phone, f"✅ Set for you: *{task}* · {when}{again}\nNobody has joined *{group['label']}* "
+                                f"yet. Forward this so they can join:")
+                self.say(phone, self._group_invite_text(user, group))
+                return True
+            self.say(phone, f"✅ *{group['label']}*: {len(members)} people + you\n📝 {task}\n🕐 {when}{again}")
+            return True
+        if known:
+            rid = add(known["member"])
+            self.wa.send_buttons(phone, f"✅ I'll remind *{known['label']}*\n📝 {task}\n🕐 {when}{again}",
+                                 [(f"cancel:{rid}", "🗑️ Cancel")])
+            return True
+        # Someone new: they say yes once, by sending the code from a link you forward.
+        code = self._new_code()
+        self.db.add_invite(code, phone, "person", label, number)
+        add(number, "awaiting_ok", code)
+        self.say(phone, f"📨 Almost done. WhatsApp needs *{label}* to say yes once.\n"
+                        "Forward the next message to them. When they tap the link and send, the reminder is on "
+                        f"({when}).")
+        self.say(phone, f"Hi {label}! I've set a reminder for you on VIVID: *{task}* ({when}). "
+                        f"Tap to accept: {whatsapp_link(f'OK VIVID {code}')}")
+        return True
+
+    def _group_invite_text(self, user: dict, group: dict) -> str:
+        from .site import whatsapp_link
+        return (f"📢 Join *{group['label']}* reminders from {self._first_name(user)} on VIVID. "
+                f"Tap and send: {whatsapp_link(f'JOIN VIVID {group['code']}')}")
+
+    def _new_group(self, phone: str, user: dict, name: str) -> None:
+        name = " ".join(name.split())[:30]
+        group = self.db.group_invite(phone, name)
+        if not group:
+            code = self._new_code()
+            self.db.add_invite(code, phone, "group", name)
+            group = self.db.get_invite(code)
+        self.say(phone, f"👥 Group *{name}* is ready. Forward the next message to the members. Then send e.g. "
+                        f"_remind {name} to come for rehearsal Saturday 4pm_")
+        self.say(phone, self._group_invite_text(user, group))
+
+    def _send_groups(self, phone: str) -> None:
+        groups = self.db.groups_of(phone)
+        if not groups:
+            self.say(phone, "👥 No groups yet. Send e.g. *new group choir*, forward the link, then "
+                            "_remind choir to rehearse Saturday 4pm_.")
+            return
+        lines = ["👥 *Your groups*"] + [f"• *{g['label']}*: {g['members']} joined" for g in groups]
+        lines.append("\n_remind <group> to ..._ · _delete group <name>_")
+        self.say(phone, "\n".join(lines))
+
+    def _accept_invite(self, phone: str, user: dict, code: str) -> None:
+        invite = self.db.get_invite(code)
+        if not invite or (invite["kind"] == "person" and invite.get("used_by") not in (None, phone)):
+            self.say(phone, "That code has expired or was already used. Ask them to send a new one. 🙏")
+            return
+        owner = self.db.get_user(invite["owner"]) or {}
+        sender = self._first_name(owner, "Your contact")
+        if invite["owner"] == phone:
+            self.say(phone, "That's your own link. Forward it to the other person. 🙂")
+            return
+        if invite["kind"] == "group":
+            self.db.add_to_circle(invite["owner"], phone, self._first_name(user, phone), invite["label"])
+            self.say(phone, f"✅ You joined *{invite['label']}* ({sender}). Their reminders will come here.\n"
+                            "_Reply *stop others* any time to stop._")
+            self._notify(invite["owner"], f"👥 {self._first_name(user, 'Someone')} joined *{invite['label']}*.")
+            return
+        self.db.use_invite(code, phone)
+        self.db.add_to_circle(invite["owner"], phone, invite["label"])
+        lines = []
+        for r in self.db.accept_invite_reminders(code, phone):
+            due = parse_iso(r["due_at"])
+            if due <= utcnow():           # accepted after the time: skip it (or move a repeat to the next one)
+                self.db.cancel_reminder(phone, r["id"])
+                self._book_next(r)
+                continue
+            lines.append(f"📝 {r['task']} · {fmt_time(due.astimezone(self.tz))}")
+        listing = ("\n" + "\n".join(lines)) if lines else ""
+        self.say(phone, f"✅ You're connected with *{sender}* on VIVID.{listing}\n"
+                        "_Reply *stop others* any time to stop their reminders._")
+        self._notify(invite["owner"], f"✅ *{invite['label']}* accepted. Their reminders are on.")
+
+    def _notify(self, phone: str, text: str) -> None:
+        """A heads-up to someone else; never lets a failure break the current reply."""
+        try:
+            self.wa.send_text(phone, text)
+        except Exception:
+            log.warning("Could not send a notification", exc_info=True)
+
+    def _tell_setter(self, phone: str, reminder_id: int) -> None:
+        r = self.db.get_reminder(reminder_id)
+        if r and r.get("from_phone") and r["from_phone"] != phone:
+            known = self.db.circle_member(r["from_phone"], member=phone)
+            name = known["label"] if known else self._first_name(self.db.get_user(phone), "They")
+            self._notify(r["from_phone"], f"✅ *{name}* did it: {r['task']}")
+
+    # ---------------------------------------------------------- referral & gifts
+    def _ref_code(self, phone: str, user: dict) -> str:
+        if user.get("ref_code"):
+            return user["ref_code"]
+        code = self._new_code(6)
+        while self.db.find_user_by_ref(code):
+            code = self._new_code(6)
+        self.db.set_user_field(phone, "ref_code", code)
+        return code
+
+    def _send_invite(self, phone: str, user: dict) -> None:
+        from .site import whatsapp_link
+        code = self._ref_code(phone, user)
+        self.say(phone, f"🎁 *Free week for you:* every friend who joins with your link and subscribes gives you "
+                        f"*{self.referral_days} free days*. Forward the next message:")
+        self.say(phone, "I use VIVID to remind me of everything on WhatsApp, in English or Twi, even voice notes. "
+                        f"Try it free: {whatsapp_link(f'Hi VIVID (invite {code})')}")
+
+    def _note_referral(self, phone: str, user: dict, code: str) -> bool:
+        """Remembers who invited a new number. True if the message was an invite greeting."""
+        referrer = self.db.find_user_by_ref(code)
+        if (referrer and referrer["phone"] != phone and not user.get("referred_by")
+                and not self.db.paid_count(phone)):
+            self.db.set_user_field(phone, "referred_by", referrer["phone"])
+        return True
+
+    def _reward_referrer(self, phone: str) -> None:
+        """The first time someone they invited pays, the inviter gets free days."""
+        user = self.db.get_user(phone) or {}
+        referrer_phone = user.get("referred_by")
+        if not referrer_phone or user.get("ref_rewarded") or self.db.paid_count(phone) != 1:
+            return
+        self.db.set_user_field(phone, "ref_rewarded", 1)
+        referrer = self.db.get_user(referrer_phone) or {"phone": referrer_phone}
+        plan = self.plan_of(referrer) if referrer.get("plan") in self.plans else STANDARD
+        until = self.extend_subscription(referrer_phone, days=self.referral_days, plan=plan)
+        self._notify(referrer_phone, f"🎉 {self._first_name(user, 'Your friend')} subscribed with your link! "
+                                     f"You got *{self.referral_days} free days*, now active until "
+                                     f"{fmt_time(until.astimezone(self.tz))}.")
+
+    def _start_gift(self, phone: str, who: str, plan_key: str | None) -> None:
+        m = GH_PHONE_RE.search(who)
+        if not m:
+            self.say(phone, "🎁 Send their WhatsApp number, e.g. *gift 0241234567*.")
+            return
+        recipient = "233" + "".join(m.groups())
+        plan_key = PREMIUM if plan_key == "premium" and self.premium_enabled else STANDARD
+        plan = self.plans[plan_key]
+        if recipient == phone:
+            self.say(phone, "That's your own number. 🙂 Send *renew* to extend your own subscription.")
+            return
+        if not self.payments.enabled:
+            log.error("Gift requested but PAYSTACK_SECRET_KEY is not set on the server")
+            self.say(phone, "🎁 Gifts are unavailable right now. Please try again later. 🙏")
+            return
+        try:
+            reference, url = self.payments.create_checkout(phone, plan, gift_to=recipient)
+        except Exception:
+            log.exception("Could not create gift checkout")
+            self.say(phone, "🎁 Gifts are unavailable right now. Please try again later. 🙏")
+            return
+        self.db.add_payment(reference, phone, plan.key, gift_to=recipient)
+        self.say(phone, f"🎁 *Gift: {PRODUCT_NAME} {plan.name}* for 0{recipient[3:]}\n{plan.price_text} for "
+                        f"{plan.days} days.\nPay here:\n{url}")
+
+    def _deliver_gift(self, buyer: str, recipient: str, plan_key: str) -> None:
+        from .site import whatsapp_link
+        until = self.extend_subscription(recipient, plan=plan_key)
+        buyer_name = self._first_name(self.db.get_user(buyer), "A friend")
+        plan = self.plans.get(plan_key, self.plans[STANDARD])
+        note = f"{buyer_name} gifted you *{PRODUCT_NAME} {plan.name}*, active until {fmt_time(until.astimezone(self.tz))}"
+        target = self.db.get_user(recipient) or {}
+        last = parse_iso(target.get("last_inbound_at"))
+        if last is not None and utcnow() - last < SERVICE_WINDOW:
+            self._notify(recipient, f"🎁 {note}! Send *help* to see what I can do.")
+        else:
+            self.db.set_user_field(recipient, "gift_note", note)
+        self._notify(buyer, f"🎁 Paid! 0{recipient[3:]} now has VIVID until {fmt_time(until.astimezone(self.tz))}. "
+                            "Forward the next message so they know:")
+        self._notify(buyer, f"🎁 I got you {PRODUCT_NAME}! It reminds you of anything on WhatsApp, in English "
+                            f"or Twi. Say hi to start: {whatsapp_link('Hi VIVID 🎁')}")
+
+    def _show_gift(self, phone: str, user: dict) -> None:
+        self.db.set_user_field(phone, "gift_note", None)
+        self.say(phone, f"🎁 {user['gift_note']}!")
+        self._send_help(phone, user.get("name"))
+
+    # ------------------------------------------------------------ morning brief
+    def _set_brief(self, phone: str, kind: str) -> None:
+        if kind == "off":
+            self.db.set_user_field(phone, "brief", None)
+            self.say(phone, "🌅 Morning brief off.")
+            return
+        self.db.set_user_field(phone, "brief", kind)
+        sample = line_for(self.now_local().date(), kind)
+        self.say(phone, f"🌅 *Morning brief on* · every day at 6am: your reminders for the day and "
+                        f"{'a Bible verse' if kind == 'bible' else 'a line to get you going'}.\n\n{sample}\n\n"
+                        "_Reply *morning brief off* to stop._")
+
+    def morning_brief_text(self, user: dict, today) -> str:
+        todays = [r for r in self.db.pending_reminders(user["phone"])
+                  if parse_iso(r["due_at"]).astimezone(self.tz).date() == today]
+        hello = f"🌅 *Good morning, {self._first_name(user, '')}!*".replace(", !", "!")
+        if todays:
+            plan = "\n".join(f"• {parse_iso(r['due_at']).astimezone(self.tz):%I:%M %p}".replace(" 0", " ")
+                             + f" {r['task']}" for r in todays)
+            plan = f"📋 *Today*\n{plan}"
+        else:
+            plan = "📋 Nothing set for today yet. Send me one!"
+        return f"{hello}\n\n{line_for(today, user['brief'])}\n\n{plan}"
+
+    def send_morning_briefs(self) -> int:
+        """6–9am: the brief for everyone who switched it on, once a day. Free-form messages only reach people
+        who chatted in the last 24 hours; for the others it waits for a template (MORNING_TEMPLATE)."""
+        now = self.now_local()
+        if not 6 <= now.hour < 9:
+            return 0
+        today = now.date()
+        sent = 0
+        for user in self.db.users_with_brief():
+            if user.get("brief_date") == today.isoformat() or not self.is_subscribed(user):
+                continue
+            self.db.set_user_field(user["phone"], "brief_date", today.isoformat())
+            last = parse_iso(user.get("last_inbound_at"))
+            text = self.morning_brief_text(user, today)
+            try:
+                if last is not None and utcnow() - last < SERVICE_WINDOW:
+                    self.wa.send_text(user["phone"], text)
+                elif self.morning_template:
+                    self.wa.send_template(user["phone"], self.morning_template, self.template_lang, [text])
+                else:
+                    continue
+                sent += 1
+            except Exception:
+                log.exception("Could not send a morning brief")
+        return sent
+
     # ------------------------------------------------------------ look & feel
     def _look(self, phone: str) -> tuple[str | None, str | None]:
         """(theme key, first name) for drawing someone's sticky notes."""
@@ -1566,6 +1944,9 @@ class VividBot:
             + "🔁 *Repeats:* _every day at 8pm_, _every Monday_, _25th of every month_, _every year on 14 March_.\n"
             + "🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
               "hospital reviews, birthdays and more.\n"
+            + "👥 *Others:* _remind Kofi 0241234567 to pay rent Friday 6pm_, or *new group choir* for group reminders.\n"
+            + "🌅 *morning brief*: your day at 6am with a Bible verse or motivation.\n"
+            + "🎁 *invite* friends for free days · *gift 0241234567* to buy VIVID for someone.\n"
             + "🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "
               "UHAS, ATU, UEW...).\n"
             + "👵🏾 *Strict Auntie:* send *auntie on* if you need someone to chase you. 📊 *report card* for your week.\n"

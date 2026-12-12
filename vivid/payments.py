@@ -23,9 +23,10 @@ class Paystack:
     def enabled(self) -> bool:
         return bool(self.secret_key)
 
-    def create_checkout(self, phone: str, plan) -> tuple[str, str]:
-        """Returns (reference, payment_url) for one period of the given plan (a vivid.plans.Plan)."""
-        reference = f"vivid-{plan.key}-{phone}-{uuid.uuid4().hex[:10]}"
+    def create_checkout(self, phone: str, plan, gift_to: str | None = None) -> tuple[str, str]:
+        """Returns (reference, payment_url) for one period of the given plan (a vivid.plans.Plan).
+        `gift_to`: the number it's a gift for (the payer is `phone`)."""
+        reference = f"vivid-{'gift' if gift_to else plan.key}-{phone}-{uuid.uuid4().hex[:10]}"
         payload = {
             # Paystack requires a valid email; WhatsApp gives us a phone number only. Use the
             # company inbox with a "+phone" tag, so receipts land there and stay per customer.
@@ -33,7 +34,8 @@ class Paystack:
             "amount": plan.price_pesewas,
             "currency": "GHS",
             "reference": reference,
-            "metadata": {"phone": phone, "product": PRODUCT_NAME, "plan": plan.key},
+            "metadata": {"phone": phone, "product": PRODUCT_NAME, "plan": plan.key,
+                         **({"gift_to": gift_to} if gift_to else {})},
         }
         if self.callback_url:
             payload["callback_url"] = self.callback_url

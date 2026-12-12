@@ -75,6 +75,23 @@ CREATE TABLE IF NOT EXISTS payments (
     status TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS invites (     -- codes someone forwards: "OK VIVID ABCDE" (a person) / a group link
+    code TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL,                  -- person | group
+    label TEXT NOT NULL,                 -- "Kofi" / "choir"
+    member TEXT,                         -- the number the owner typed (person invites)
+    used_by TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS circle (      -- people who agreed to get reminders from someone
+    owner TEXT NOT NULL,
+    member TEXT NOT NULL,
+    label TEXT NOT NULL,
+    grp TEXT NOT NULL DEFAULT '',        -- '' = one person; otherwise the group's name
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (owner, member, grp)
+);
 """
 
 
@@ -90,12 +107,20 @@ REMINDER_MIGRATIONS = {
     "nudge_count": "INTEGER NOT NULL DEFAULT 0",   # extra WhatsApp repeats sent (until Done)
     "last_sent_at": "TEXT",                      # last time the reminder went out on WhatsApp
     "repeat": "TEXT",                            # daily | weekdays | weekly | monthly | yearly (NULL: once)
+    "from_phone": "TEXT",                        # set someone else up this reminder ("remind Kofi to...")
+    "invite_code": "TEXT",                       # waiting for that person to accept this invite
 }
 USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium
                    "theme": "TEXT",              # sticky-note theme key (vivid/themes.py)
                    "personality": "TEXT",        # None (friendly) | "auntie"
-                   "report_week": "TEXT"}        # ISO week of the last weekly report card sent
-PAYMENT_MIGRATIONS = {"plan": "TEXT"}
+                   "report_week": "TEXT",        # ISO week of the last weekly report card sent
+                   "ref_code": "TEXT",           # their invite code for friends
+                   "referred_by": "TEXT",        # phone of the friend who invited them
+                   "ref_rewarded": "INTEGER",    # 1 once the inviter got their free week
+                   "gift_note": "TEXT",          # "Ama gifted you..." waiting to be shown
+                   "brief": "TEXT",              # morning brief: bible | motivation | NULL
+                   "brief_date": "TEXT"}         # last day a morning brief went out
+PAYMENT_MIGRATIONS = {"plan": "TEXT", "gift_to": "TEXT"}
 TRANSCRIPT_MIGRATIONS = {"study": "TEXT"}         # study notes (JSON): summary, key points, questions, flashcards
 DELIVERY_RANK = {"failed": 0, "sent": 1, "delivered": 2, "read": 3}
 
@@ -162,7 +187,8 @@ class Database:
         return user
 
     def set_user_field(self, phone: str, field: str, value) -> None:
-        if field not in ("theme", "personality", "report_week"):
+        if field not in ("theme", "personality", "report_week", "ref_code", "referred_by", "ref_rewarded",
+                         "gift_note", "brief", "brief_date"):
             raise ValueError(field)
         self._exec(f"UPDATE users SET {field} = ? WHERE phone = ?", (value, phone))
 
@@ -223,9 +249,11 @@ class Database:
         return [dict(r) for r in rows]
 
     def cancel_reminder(self, phone: str, reminder_id: int) -> bool:
+        """The person it's for, or the person who set it for them, can cancel it."""
         cur = self._exec(
-            "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND phone = ? AND status = 'pending'",
-            (reminder_id, phone),
+            "UPDATE reminders SET status = 'cancelled' WHERE id = ? AND (phone = ? OR from_phone = ?)"
+            " AND status IN ('pending', 'awaiting_ok')",
+            (reminder_id, phone, phone),
         )
         return cur.rowcount == 1
 
@@ -398,6 +426,10 @@ class Database:
             self._conn.execute("DELETE FROM reminders WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM notes WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM transcripts WHERE phone = ?", (phone,))
+            self._conn.execute("DELETE FROM circle WHERE owner = ? OR member = ?", (phone, phone))
+            self._conn.execute("DELETE FROM invites WHERE owner = ?", (phone,))
+            self._conn.execute("UPDATE reminders SET status = 'cancelled' WHERE from_phone = ?"
+                               " AND status IN ('pending', 'awaiting_ok')", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
             return paths
 
@@ -462,12 +494,92 @@ class Database:
         return note
 
     # ---- payments ----
-    def add_payment(self, reference: str, phone: str, plan: str = "standard") -> None:
+    def add_payment(self, reference: str, phone: str, plan: str = "standard", gift_to: str | None = None) -> None:
         self._exec(
-            "INSERT OR IGNORE INTO payments (reference, phone, status, created_at, plan)"
-            " VALUES (?, ?, 'initialized', ?, ?)",
-            (reference, phone, iso(utcnow()), plan),
+            "INSERT OR IGNORE INTO payments (reference, phone, status, created_at, plan, gift_to)"
+            " VALUES (?, ?, 'initialized', ?, ?, ?)",
+            (reference, phone, iso(utcnow()), plan, gift_to),
         )
+
+    def get_payment(self, reference: str) -> dict | None:
+        row = self._exec("SELECT * FROM payments WHERE reference = ?", (reference,)).fetchone()
+        return dict(row) if row else None
+
+    def paid_count(self, phone: str) -> int:
+        """Payments a number made for itself (gifts it bought for others don't count)."""
+        return self._exec("SELECT COUNT(*) FROM payments WHERE phone = ? AND status = 'paid' AND gift_to IS NULL",
+                          (phone,)).fetchone()[0]
+
+    # ---- sharing: invites, circles, groups ----
+    def add_invite(self, code: str, owner: str, kind: str, label: str, member: str | None = None) -> None:
+        self._exec("INSERT INTO invites (code, owner, kind, label, member, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                   (code, owner, kind, label, member, iso(utcnow())))
+
+    def get_invite(self, code: str) -> dict | None:
+        row = self._exec("SELECT * FROM invites WHERE code = ?", (code.upper(),)).fetchone()
+        return dict(row) if row else None
+
+    def use_invite(self, code: str, phone: str) -> None:
+        self._exec("UPDATE invites SET used_by = ? WHERE code = ?", (phone, code.upper()))
+
+    def group_invite(self, owner: str, name: str) -> dict | None:
+        row = self._exec("SELECT * FROM invites WHERE owner = ? AND kind = 'group' AND lower(label) = lower(?)",
+                         (owner, name)).fetchone()
+        return dict(row) if row else None
+
+    def groups_of(self, owner: str) -> list[dict]:
+        rows = self._exec(
+            "SELECT i.label, i.code, (SELECT COUNT(*) FROM circle c WHERE c.owner = i.owner AND c.grp = i.label)"
+            " AS members FROM invites i WHERE i.owner = ? AND i.kind = 'group' ORDER BY i.label", (owner,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_group(self, owner: str, name: str) -> bool:
+        group = self.group_invite(owner, name)
+        if not group:
+            return False
+        self._exec("DELETE FROM circle WHERE owner = ? AND grp = ?", (owner, group["label"]))
+        self._exec("DELETE FROM invites WHERE code = ?", (group["code"],))
+        return True
+
+    def add_to_circle(self, owner: str, member: str, label: str, grp: str = "") -> None:
+        self._exec("INSERT OR REPLACE INTO circle (owner, member, label, grp, created_at) VALUES (?, ?, ?, ?, ?)",
+                   (owner, member, label, grp, iso(utcnow())))
+
+    def circle_member(self, owner: str, label: str = "", member: str = "") -> dict | None:
+        """Someone who accepted `owner`'s reminders, by name ("Kofi") or by number."""
+        row = self._exec(
+            "SELECT * FROM circle WHERE owner = ? AND grp = '' AND (lower(label) = lower(?) OR member = ?)",
+            (owner, label, member)).fetchone()
+        return dict(row) if row else None
+
+    def group_members(self, owner: str, group: str) -> list[str]:
+        rows = self._exec("SELECT member FROM circle WHERE owner = ? AND grp = ?", (owner, group)).fetchall()
+        return [r["member"] for r in rows]
+
+    def leave_circles(self, member: str) -> int:
+        """Stops all reminders from other people: leaves every circle and cancels what they set."""
+        cur = self._exec("DELETE FROM circle WHERE member = ?", (member,))
+        self._exec("UPDATE reminders SET status = 'cancelled' WHERE phone = ? AND from_phone IS NOT NULL"
+                   " AND status IN ('pending', 'awaiting_ok')", (member,))
+        return cur.rowcount
+
+    def accept_invite_reminders(self, code: str, phone: str) -> list[dict]:
+        """Reminders that were waiting for this invite: now they're the accepter's, and switched on."""
+        rows = self._exec("SELECT id FROM reminders WHERE invite_code = ? AND status = 'awaiting_ok'",
+                          (code.upper(),)).fetchall()
+        ids = [r["id"] for r in rows]
+        for rid in ids:
+            self._exec("UPDATE reminders SET phone = ?, status = 'pending', invite_code = NULL WHERE id = ?",
+                       (phone, rid))
+        return [self.get_reminder(rid) for rid in ids]
+
+    def find_user_by_ref(self, code: str) -> dict | None:
+        row = self._exec("SELECT * FROM users WHERE ref_code = ?", (code.upper(),)).fetchone()
+        return dict(row) if row else None
+
+    def users_with_brief(self) -> list[dict]:
+        rows = self._exec("SELECT * FROM users WHERE brief IS NOT NULL").fetchall()
+        return [dict(r) for r in rows]
 
     def complete_payment(self, reference: str) -> tuple[str, str] | None:
         """Marks a payment paid once; returns (phone, plan), or None if unknown/already paid."""

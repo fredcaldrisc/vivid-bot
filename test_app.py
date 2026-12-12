@@ -1454,3 +1454,133 @@ def test_weekly_report_goes_out_once_on_sunday_evening(env):
         sunday.date(), sunday.date(), 3, 1, 2, "Monday", 2)
     assert bot.send_weekly_reports() == 1
     assert bot.send_weekly_reports() == 0                  # only once a week
+
+
+KOFI = "233201112222"
+
+
+def webhook_from(client, phone, body, name="Kofi Boateng"):
+    msg = {"from": phone, "id": f"wamid.{next(_ids)}", "type": "text", "text": {"body": body}}
+    raw = json.dumps({"entry": [{"changes": [{"value": {"contacts": [{"wa_id": phone, "profile": {"name": name}}],
+                                                        "messages": [msg]}}]}]}).encode()
+    sig = "sha256=" + hmac.new(b"app-secret", raw, hashlib.sha256).hexdigest()
+    return client.post("/webhook", data=raw, content_type="application/json", headers={"X-Hub-Signature-256": sig})
+
+
+def _code_in(text):
+    import re as _re
+    return _re.search(r"OK%20VIVID%20([A-Z0-9]{5})|JOIN%20VIVID%20([A-Z0-9]{5})", text).group(0).split("%20")[-1]
+
+
+def test_remind_someone_else_after_they_accept(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("remind Kofi 020 111 2222 to pay rent at 6pm"))
+    forward = wa.last_text()
+    assert "Hi Kofi" in forward and "wa.me/" in forward
+    [r] = bot.db._exec("SELECT * FROM reminders").fetchall()
+    assert r["status"] == "awaiting_ok" and r["phone"] == KOFI and r["from_phone"] == PHONE
+    make_due(bot)
+    assert bot.fire_due() == 0                         # nothing goes out before Kofi says yes
+    bot.db._exec("UPDATE reminders SET due_at = ?", (iso(utcnow() + timedelta(hours=2)),))
+
+    # Kofi isn't a subscriber; he sends the code from the link.
+    webhook_from(client, KOFI, f"OK VIVID {_code_in(forward)}")
+    assert any(m[1] == KOFI and "connected with *Ama*" in m[2] for m in wa.sent if m[0] == "text")
+    assert any(m[1] == PHONE and "accepted" in m[2] for m in wa.sent if m[0] == "text")
+    [r] = bot.db.pending_reminders(KOFI)
+    make_due(bot)
+    bot.fire_due()
+    sent = [m for m in wa.sent if m[0] == "buttons" and m[1] == KOFI][-1]
+    assert "Ama asked me to remind you" in sent[2]
+
+    # Kofi taps Done: Ama hears about it.
+    webhook_from(client, KOFI, "done")
+    bot._mark_done(KOFI, r["id"])
+    assert any(m[1] == PHONE and "did it" in m[2] for m in wa.sent if m[0] == "text")
+
+    # Next time Ama just uses the name: no new invite needed.
+    webhook(client, text_msg("remind Kofi to call the landlord at 7pm"))
+    assert "I'll remind *Kofi*" in wa.sent[-1][2]
+    assert len(bot.db.pending_reminders(KOFI)) == 1
+
+    # Kofi can stop it all.
+    webhook_from(client, KOFI, "stop others")
+    assert bot.db.pending_reminders(KOFI) == []
+
+
+def test_remind_someone_unknown_asks_for_number_and_normal_reminders_still_work(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("remind Kojo to bring the projector at 6pm"))
+    assert "What's *Kojo*'s WhatsApp number" in wa.last_text()
+    create_reminder(client)                            # "Remind me to ..." is unchanged
+    assert len(bot.db.pending_reminders(PHONE)) == 1
+
+
+def test_group_reminders(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("new group choir"))
+    link = wa.last_text()
+    assert "Join *choir*" in link
+    webhook_from(client, KOFI, f"JOIN VIVID {_code_in(link)}")
+    webhook_from(client, "233209998888", f"JOIN VIVID {_code_in(link)}", name="Esi")
+    webhook(client, text_msg("groups"))
+    assert "*choir*: 2 joined" in wa.last_text()
+    webhook(client, text_msg("remind choir to come for rehearsal at 4pm"))
+    assert "2 people + you" in wa.last_text()
+    assert len(bot.db.pending_reminders(KOFI)) == 1 and len(bot.db.pending_reminders("233209998888")) == 1
+    assert len(bot.db.pending_reminders(PHONE)) == 1
+
+
+def test_referral_gives_inviter_a_free_week_on_first_payment(env, monkeypatch):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("invite"))
+    code = wa.last_text().split("invite%20")[1][:6]
+    before = parse_iso(bot.db.get_user(PHONE)["subscribed_until"])
+    webhook_from(client, KOFI, f"Hi VIVID (invite {code})")
+    assert bot.db.get_user(KOFI)["referred_by"] == PHONE
+    bot.db.add_payment("ref-kofi", KOFI, "standard")
+    bot.confirm_payment("ref-kofi")
+    after = parse_iso(bot.db.get_user(PHONE)["subscribed_until"])
+    assert after - before == timedelta(days=7)
+    assert any(m[1] == PHONE and "free days" in m[2] for m in wa.sent if m[0] == "text")
+    bot.db.add_payment("ref-kofi-2", KOFI, "standard")
+    bot.confirm_payment("ref-kofi-2")                  # only the first payment counts
+    assert parse_iso(bot.db.get_user(PHONE)["subscribed_until"]) == after
+
+
+def test_gift_subscription(env, monkeypatch):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    seen = {}
+    monkeypatch.setattr(bot.payments, "create_checkout",
+                        lambda phone, plan, gift_to=None: seen.update(gift_to=gift_to) or ("ref-gift", "https://pay.example/g"))
+    webhook(client, text_msg("gift 0201112222"))
+    assert seen["gift_to"] == KOFI and "https://pay.example/g" in wa.last_text()
+    mine = bot.db.get_user(PHONE)["subscribed_until"]
+    bot.confirm_payment("ref-gift")
+    assert bot.db.get_user(PHONE)["subscribed_until"] == mine          # the buyer's time is unchanged
+    assert bot.is_subscribed(bot.db.get_user(KOFI))
+    webhook_from(client, KOFI, "Hi VIVID 🎁")
+    assert any(m[1] == KOFI and "gifted you" in m[2] for m in wa.sent if m[0] == "text")
+
+
+def test_morning_brief(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("morning brief bible"))
+    assert "Morning brief on" in wa.last_text() and "KJV" in wa.last_text()
+    create_reminder(client)
+    real = bot.now_local()
+    six = real.replace(hour=6, minute=5)
+    bot.now_local = lambda: six
+    bot.db._exec("UPDATE reminders SET due_at = ?", (iso(six.replace(hour=18)),))
+    assert bot.send_morning_briefs() == 1
+    assert "Good morning, Ama" in wa.last_text() and "call mom" in wa.last_text()
+    assert bot.send_morning_briefs() == 0              # once a day
+    bot.now_local = lambda: real.replace(hour=14)
+    webhook(client, text_msg("morning brief off"))
+    assert bot.db.get_user(PHONE)["brief"] is None

@@ -66,6 +66,9 @@ class Settings:
     premium_enabled: bool = field(default_factory=lambda: _bool("PREMIUM_ENABLED", "false"))
     # Free trial for every new number (once per number). 0 turns it off.
     trial_days: int = field(default_factory=lambda: int(os.environ.get("TRIAL_DAYS", "7")))
+    referral_days: int = field(default_factory=lambda: int(os.environ.get("REFERRAL_DAYS", "7")))
+    # Optional approved template for morning briefs to people outside WhatsApp's 24-hour window.
+    morning_template: str = field(default_factory=lambda: os.environ.get("MORNING_TEMPLATE", ""))
     premium_sms_backups: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_SMS_BACKUPS", "3")))
     # Minutes after the reminder time at which each Premium SMS backup goes out (if still undelivered).
     sms_schedule_minutes: tuple = field(default_factory=lambda: tuple(

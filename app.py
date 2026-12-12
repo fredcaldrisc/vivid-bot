@@ -72,6 +72,8 @@ def build_bot(settings: Settings) -> VividBot:
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
         trial_days=settings.trial_days,
+        referral_days=settings.referral_days,
+        morning_template=settings.morning_template,
         english_asr=OpenAITranscriber(settings.openai_api_key, settings.openai_transcribe_model),
         sms_schedule_minutes=settings.sms_schedule_minutes,
         nudge_first_minutes=settings.nudge_first_minutes,

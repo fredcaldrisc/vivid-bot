@@ -70,6 +70,10 @@ FEATURES = [
     ("📌 Sticky notes", "Send anything you want to keep and VIVID saves it as a sticky note with the date and time. If it mentions a time, the reminder is set for you."),
     ("🔁 Repeating reminders", "“Every day at 8pm”, “every Monday”, “25th of every month”, “every year on 14 March”: set it once and VIVID keeps reminding."),
     ("🇬🇭 Ghana quick reminders", "ECG prepaid top-up, rent, school fees, DStv / GOtv, susu, hospital reviews, medicine, and birthdays with a ready-made message to send."),
+    ("👥 Remind someone else", "“Remind Kofi to pay the rent on Friday 6pm.” Kofi accepts once, then gets the reminder on his own WhatsApp, and you hear when he's done it."),
+    ("📢 Group reminders", "Choir, class, family or team: create a group, share the join link, then one message reminds everyone."),
+    ("🌅 Morning brief", "At 6am: today's reminders plus a Bible verse or a line of motivation, to start the day right."),
+    ("🎁 Invite & gift", "Get a free week for every friend who subscribes with your link, or buy VIVID as a gift for someone you care about."),
     ("🎨 Your colours", "Sticky notes in Kente, pastel or dark mode, or your university's colours: KNUST, UG, UCC, UEW, UDS, UMaT, UHAS, UENR, UPSA, ATU, KsTU and every other public university. Your name goes on every note."),
     ("👵🏾 Strict Auntie mode", "Need someone to chase you? Switch Auntie on and the nudges get personal: “Ei! You haven't done it yet?” Ayekoo when it's done."),
     ("📊 Weekly report card", "Every Sunday evening: how many reminders you got done, your streak and a grade, as a picture made for your WhatsApp Status."),
@@ -179,6 +183,8 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
   <li class="card"><h3>10 mins · later · tomorrow morning</h3><p>Snooze the reminder you just got.</p></li>
   <li class="card"><h3>📷 a photo</h3><p>Send a timetable, appointment card or invitation and VIVID sets the reminders.</p></li>
+  <li class="card"><h3>remind Kofi 024… to …</h3><p>Set a reminder for someone else. <em>new group choir</em> for groups.</p></li>
+  <li class="card"><h3>morning brief · invite · gift 024…</h3><p>Your 6am brief, free weeks for invites, and gifts.</p></li>
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
   <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
