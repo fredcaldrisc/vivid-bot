@@ -60,21 +60,19 @@ class WhatsApp:
             document["caption"] = caption[:1024]
         return self._send({"to": to, "type": "document", "document": document})
 
-    def send_buttons(self, to: str, text: str, buttons: list[tuple[str, str]]) -> str | None:
-        """Up to 3 reply buttons as (id, title); titles max 20 characters."""
-        return self._send(
-            {
-                "to": to,
-                "type": "interactive",
-                "interactive": {
-                    "type": "button",
-                    "body": {"text": text[:1024]},
-                    "action": {
-                        "buttons": [{"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons[:3]]
-                    },
-                },
-            }
-        )
+    def send_buttons(self, to: str, text: str, buttons: list[tuple[str, str]], image_id: str | None = None) -> str | None:
+        """Up to 3 reply buttons as (id, title); titles max 20 characters. `image_id` puts an uploaded
+        picture at the top of the same bubble."""
+        interactive = {
+            "type": "button",
+            "body": {"text": text[:1024]},
+            "action": {
+                "buttons": [{"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons[:3]]
+            },
+        }
+        if image_id:
+            interactive["header"] = {"type": "image", "image": {"id": image_id}}
+        return self._send({"to": to, "type": "interactive", "interactive": interactive})
 
     def send_template(
         self, to: str, name: str, lang: str, body_params: list[str], button_payloads: list[str] = ()

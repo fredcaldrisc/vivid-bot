@@ -40,8 +40,8 @@ class FakeWhatsApp:
     def send_audio(self, to, media_id):
         return self._record("audio", to, media_id)
 
-    def send_buttons(self, to, text, buttons):
-        return self._record("buttons", to, text, buttons)
+    def send_buttons(self, to, text, buttons, image_id=None):
+        return self._record("buttons", to, text, buttons, image_id)
 
     def send_template(self, to, name, lang, params, button_payloads=()):
         return self._record("template", to, params[0], list(button_payloads))
@@ -214,9 +214,12 @@ def test_typed_reminder_is_rewritten_and_delivered(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE)
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))
-    assert "vivid description" in wa.last_text()
+    assert "Vivid description" in wa.last_text()
     webhook(client, text_msg("remind me to call mom at 6:30pm to ask her if she has taken her medication"))
-    assert "Saved" in wa.last_text()
+    # Set: one bubble with the month calendar on top, the details, and a Cancel button.
+    kind, _, text, buttons, calendar = wa.sent[-1]
+    assert kind == "buttons" and "Reminder #1 set" in text and "call mom" in text
+    assert buttons == [("cancel:1", "🗑️ Cancel")] and calendar == "uploaded-image-1"
     [reminder] = bot.db.pending_reminders(PHONE)
     assert reminder["vivid_kind"] == "text"
 
@@ -224,6 +227,7 @@ def test_typed_reminder_is_rewritten_and_delivered(env):
     make_due(bot)
     assert bot.fire_due() == 1
     assert "Time to call mom to ask her if she has taken her medication." in wa.last_text()
+    assert wa.sent[-1][4] == "uploaded-image-1"   # calendar shown with the reminder too
     assert bot.fire_due() == 0  # never twice
 
 
@@ -244,9 +248,9 @@ def test_voice_casual_without_asr_asks_for_time(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE)
     webhook(client, voice_msg())
-    assert "What time" in wa.last_text()
+    assert "When?" in wa.last_text()
     webhook(client, text_msg("6:30pm"))
-    assert "vivid description" in wa.last_text()
+    assert "Vivid description" in wa.last_text()
 
 
 def test_outside_24h_window_uses_template_then_plays_voice_on_reply(env):
@@ -481,7 +485,7 @@ def test_owner_numbers_have_access_without_subscription(tmp_path):
     bot.handle_message(text_msg("status"))
     assert "owner access" in wa.last_text() and "Premium" in wa.last_text()
     bot.handle_message(text_msg("Remind me to call mom at 6:30pm"))
-    assert "vivid description" in wa.last_text()
+    assert "Vivid description" in wa.last_text()
     bot.handle_message({"from": "233200000000", "id": "wamid.stranger", "type": "text", "text": {"body": "hi"}})
     assert "Choose a Vivid Reminders plan" in wa.last_text()
 
@@ -561,7 +565,7 @@ def test_nudges_repeat_until_done(env):
 
     age_last_sent(11)
     bot.tick()
-    assert "nudge" in wa.last_text() and "Time to call mom" in wa.last_text()
+    assert "Nudge" in wa.last_text() and "Time to call mom" in wa.last_text()
     assert bot.db.get_reminder(1)["nudge_count"] == 1
     webhook(client, text_msg("done"))
     assert bot.db.get_reminder(1)["outcome"] == "done"
@@ -696,7 +700,7 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
     assert timedelta(days=6, hours=23) < until - utcnow() <= timedelta(days=7)
 
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))   # works during the trial
-    assert "vivid description" in wa.last_text()
+    assert "Vivid description" in wa.last_text()
     webhook(client, text_msg("cancel"))
     webhook(client, text_msg("status"))
     assert "free trial" in wa.last_text() and "Reply *1*" in wa.last_text()
@@ -720,7 +724,7 @@ def test_first_message_can_be_a_reminder_during_trial(env):
     client, bot, wa = env
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))
     texts = [m[2] for m in wa.sent if m[0] in ("text", "buttons")]
-    assert "7-day free trial" in texts[-2] and "vivid description" in texts[-1]
+    assert "7-day free trial" in texts[-2] and "Vivid description" in texts[-1]
 
 
 def test_paying_during_trial_keeps_remaining_days(env):
@@ -916,7 +920,7 @@ def test_download_asks_gallery_or_pdf_then_sends_it(env):
     bot.extend_subscription(PHONE)
     webhook(client, text_msg("note: truck plates GR-1234-22"))
     webhook(client, text_msg("Download note"))
-    kind, _, text, buttons = wa.sent[-1]
+    kind, _, text, buttons, _ = wa.sent[-1]
     assert kind == "buttons" and "How would you like to save" in text
     assert [b[0] for b in buttons] == ["dl:image:all", "dl:pdf:all"]
     assert bot.db.count_notes(PHONE) == 1          # the request was not saved as another note
@@ -1166,3 +1170,23 @@ def test_notes_from_a_date_are_brought_out(env):
 
     webhook(client, text_msg("notes from 3 December 2026"))
     assert "no sticky notes from *Thursday 3 December" in wa.last_text()
+
+
+def test_cancel_button_on_the_set_reminder(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    webhook(client, button_msg("cancel:1"))
+    assert "Reminder #1 cancelled" in wa.last_text() and bot.db.pending_reminders(PHONE) == []
+
+
+def test_calendar_picture_highlights_the_day():
+    from datetime import date, datetime
+    from PIL import Image
+    import io
+    from vivid.calendar_card import DAY_COLOURS, render_calendar
+    png = render_calendar(datetime(2026, 12, 18, 13, 0), "Call driver Kwame", date(2026, 12, 12), "REMINDER #12")
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    assert img.width == 1080
+    friday_blue = DAY_COLOURS[4]
+    assert img.getcolors(1 << 20) and dict((c, n) for n, c in img.getcolors(1 << 20)).get(friday_blue, 0) > 5000   # the 18th is filled in Friday's colour

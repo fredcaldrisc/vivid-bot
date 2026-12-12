@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
+from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
@@ -376,7 +377,10 @@ class VividBot:
             self._deliver_awaiting(phone, voice_only=True)
             return
         reminder_id = int(raw_id)
-        if action == "done":
+        if action == "cancel":
+            ok = self.db.cancel_reminder(phone, reminder_id)
+            self.say(phone, f"🗑️ Reminder #{reminder_id} cancelled." if ok else "That reminder is no longer upcoming.")
+        elif action == "done":
             self._mark_done(phone, reminder_id, tapped_message)
         elif action == "open":
             reminder = self.db.get_reminder(reminder_id)
@@ -729,7 +733,7 @@ class VividBot:
             audio_text = self._transcribe(msg)
             if not audio_text:
                 self.db.set_state(phone, "awaiting_time", {"task": "", "who": "", "casual_kind": "voice"})
-                self.say(phone, "🎙️ Got your voice note. What time should I remind you? Type it, e.g. *6:30pm today*.")
+                self.say(phone, "🎙️ Got it. ⏰ When? e.g. *6:30pm today*")
                 return
             text = audio_text
         else:
@@ -746,8 +750,8 @@ class VividBot:
             self._save_note(phone, text, result)
             return
         if result.intent != "reminder":
-            self.say(phone, "Tell me what to remind you about and when, e.g. *Remind me to call driver Kwame on Friday 1pm*, "
-                            "or just send me something to keep as a 📌 sticky note. Reply *help* for more.")
+            self.say(phone, "⏰ Reminder: _Remind me to call driver Kwame on Friday 1pm_\n"
+                            "📌 Note: send anything to keep\n*help* for commands")
             return
 
         draft = {
@@ -757,7 +761,7 @@ class VividBot:
         due = self._to_utc(result.due_local)
         if due is None:
             self.db.set_state(phone, "awaiting_time", draft)
-            self.say(phone, f"⏰ What time should I remind you{' to ' + result.task if result.task else ''}?")
+            self.say(phone, f"⏰ When{': *' + result.task + '*' if result.task else ''}? e.g. *6:30pm today*")
             return
         self._ask_for_vivid(phone, draft, due)
 
@@ -765,7 +769,7 @@ class VividBot:
     def _receive_time(self, phone: str, msg: dict, draft: dict) -> None:
         text = self._transcribe(msg) if msg["type"] == "audio" else msg["text"]["body"]
         if not text:
-            self.say(phone, "I couldn't catch the time from the voice note. Please type it, e.g. *6:30pm*.")
+            self.say(phone, "⏰ Time not clear. Type it, e.g. *6:30pm*")
             return
         try:
             result = self.ai.understand(text, self.now_local())
@@ -775,7 +779,7 @@ class VividBot:
             return
         due = self._to_utc(result.due_local)
         if due is None:
-            self.say(phone, "I didn't get a time. Please send it like *6:30pm*, *tomorrow 8am* or *Friday 14:00*.")
+            self.say(phone, "⏰ Time not clear. e.g. *6:30pm*, *tomorrow 8am*, *Friday 14:00*")
             return
         if not draft.get("task") and result.task:
             draft["task"] = result.task
@@ -786,18 +790,17 @@ class VividBot:
     def _ask_for_vivid(self, phone: str, draft: dict, due) -> None:
         if due <= utcnow() + timedelta(seconds=30):
             self.db.set_state(phone, "awaiting_time", draft)
-            self.say(phone, "That time has already passed. ⏳ Please send a time in the future.")
+            self.say(phone, "⏳ That time has passed. Send a future time.")
             return
         draft["due_at"] = iso(due)
         self.db.set_state(phone, "awaiting_vivid", draft)
         who = f"\n👤 Who: {draft['who']}" if draft.get("who") else ""
         self.say(
             phone,
-            f"📝 What: *{draft.get('task') or 'your reminder'}*\n"
-            f"🕐 When: {fmt_time(due.astimezone(self.tz))}{who}\n\n"
-            "✨ Now give me the *vivid description*: type it or send a voice note with the full details.\n"
-            "_e.g. Remind me to call driver Kwame to tell him to go and service the truck after his trip._\n\n"
-            "Reply *cancel* to discard.",
+            f"📝 *{draft.get('task') or 'Reminder'}*\n"
+            f"🕐 {fmt_time(due.astimezone(self.tz))}{who}\n\n"
+            "✨ *Vivid description?* Type it or send a voice note.\n"
+            "_cancel_ to discard",
         )
 
     # Step 2: vivid description
@@ -842,12 +845,23 @@ class VividBot:
             due_at=iso(due),
         )
         self.db.set_state(phone, "idle")
-        how = "play your voice note back to you" if vivid_kind == "voice" else "remind you"
-        self.say(
+        when = due.astimezone(self.tz)
+        voice = "\n🎙️ Your voice note plays then" if vivid_kind == "voice" else ""
+        self.wa.send_buttons(
             phone,
-            f"✅ Saved! I'll {how} on {fmt_time(due.astimezone(self.tz))}.\n\n"
-            f"Reminder #{reminder_id}. Reply *list* to see all, or *cancel {reminder_id}* to cancel it.",
+            f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{voice}",
+            [(f"cancel:{reminder_id}", "🗑️ Cancel")],
+            image_id=self._calendar_media(when, task, f"REMINDER #{reminder_id}"),
         )
+
+    def _calendar_media(self, when: datetime, task: str, label: str = "") -> str | None:
+        """The month calendar with the reminder's date coloured in, uploaded; None if that fails."""
+        try:
+            png = render_calendar(when, task, self.now_local().date(), label)
+            return self.wa.upload_media(png, "image/png", filename="calendar.png")
+        except Exception:
+            log.warning("Could not make the calendar picture", exc_info=True)
+            return None
 
     # ----------------------------------------------------------------- outbound
     def tick(self) -> int:
@@ -892,17 +906,18 @@ class VividBot:
     def _deliver(self, r: dict, again: bool = False) -> str | None:
         """Sends the full reminder on WhatsApp with a Done button; returns the main message id."""
         done = [(f"done:{r['id']}", "✅ Done")]
-        heading = f"👉 *{BOT_NAME}* nudge: you haven't tapped Done yet" if again else f"⏰ *{BOT_NAME}*"
+        # The first time, the month calendar sits on top with the day coloured in; nudges stay plain.
+        calendar_id = None if again else self._calendar_media(
+            parse_iso(r["due_at"]).astimezone(self.tz), r["task"], f"REMINDER #{r['id']}")
+        heading = "👉 *Nudge*" if again else "⏰ *Reminder*"
         if r["vivid_kind"] == "voice" and r["audio_path"] and Path(r["audio_path"]).exists():
-            self.wa.send_text(r["phone"], f"{heading}: here is your voice reminder 🎙️")
+            self.wa.send_text(r["phone"], f"{heading} 🎙️")
             content = Path(r["audio_path"]).read_bytes()
             media_id = self.wa.upload_media(content, r["audio_mime"] or "audio/ogg")
             wamid = self.wa.send_audio(r["phone"], media_id)
-            self.wa.send_buttons(r["phone"], "Tap *Done* when you've done it.", done)
+            self.wa.send_buttons(r["phone"], f"📝 {r['task']}", done, image_id=calendar_id)
             return wamid
-        return self.wa.send_buttons(
-            r["phone"], f"{heading}\n\n{r['reminder_text']}\n\nTap *Done* when you've done it.", done
-        )
+        return self.wa.send_buttons(r["phone"], f"{heading}\n\n{r['reminder_text']}", done, image_id=calendar_id)
 
     def _deliver_awaiting(self, phone: str, voice_only: bool = True) -> bool:
         pending = [r for r in self.db.awaiting_play(phone) if not voice_only or r["vivid_kind"] == "voice"]
