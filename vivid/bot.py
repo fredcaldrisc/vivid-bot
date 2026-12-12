@@ -31,6 +31,8 @@ from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
 from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, PRESETS
 from .repeat import LABELS as REPEAT_LABELS, next_occurrence
+from .reportcard import Week, render_report_card
+from .themes import THEMES, UNIVERSITIES, find_theme
 from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
@@ -51,6 +53,25 @@ HISTORY_DAYS = 7
 
 HELP_WORDS = {"help", "menu", "start", "hi", "hello", "hey", "boa me", "mmoa"}
 LIST_WORDS = {"list", "my reminders", "reminders", "history"}
+THEME_WORDS = {"themes", "theme", "colours", "colors", "change theme", "change colour", "change color", "styles"}
+THEME_RE = re.compile(r"^(?:theme|style)\s+(.+)$")                      # "theme kente", "theme knust"
+THEME_AFTER_RE = re.compile(r"^(.+?)\s+(?:theme|colours?|colors?)$")      # "knust colours" (only if it's a theme)
+AUNTIE_ON_WORDS = {"auntie", "auntie on", "auntie mode", "strict auntie", "strict auntie mode", "be strict",
+                   "strict mode", "auntie mode on"}
+AUNTIE_OFF_WORDS = {"auntie off", "auntie mode off", "normal mode", "friendly mode", "be nice", "strict off"}
+REPORT_WORDS = {"report", "report card", "my report", "weekly report", "my week", "how did i do", "score"}
+# Strict Auntie: what she says when a reminder is due, on each nudge, and when it's Done.
+AUNTIE_OPENERS = ["👵🏾 *Auntie says:* it's time. Don't let me call you twice.",
+                  "👵🏾 *Auntie is here.* Get up and do it now.",
+                  "👵🏾 *Hello, my child.* You know what time it is."]
+AUNTIE_NUDGES = ["👀 *Auntie:* I'm still waiting o.",
+                 "😤 *Auntie:* Ei! You haven't done it yet?",
+                 "📵 *Auntie:* Put that phone down and do it.",
+                 "🙄 *Auntie:* Is it me you're ignoring?",
+                 "🩴 *Auntie:* Don't let me come there o!",
+                 "😩 *Auntie:* Last warning. Do it now!"]
+AUNTIE_PRAISE = ["👏🏾 Ayekoo! See, was that hard?", "👵🏾 Good child. I'm proud of you.",
+                 "✅ Well done. Now, the next one."]
 SUBSCRIBE_WORDS = {"subscribe", "pay", "renew", "status", "subscription", "plan", "my plan"}
 UPGRADE_WORDS = {"premium", "upgrade", "go premium"}
 CANCEL_DRAFT_WORDS = {"cancel", "stop", "gyae"}
@@ -314,6 +335,27 @@ class VividBot:
         if command in LIST_WORDS:
             self._send_list(phone)
             return
+        if command in THEME_WORDS:
+            self._send_themes(phone)
+            return
+        if match := THEME_RE.match(command):
+            self._set_theme(phone, user, match.group(1))
+            return
+        if (match := THEME_AFTER_RE.match(command)) and find_theme(match.group(1)):
+            self._set_theme(phone, user, match.group(1))
+            return
+        if command in AUNTIE_ON_WORDS:
+            self.db.set_user_field(phone, "personality", "auntie")
+            self.say(phone, "👵🏾 *Strict Auntie mode is ON.*\nI won't let you rest until it's done. "
+                            "You've been warned. 🩴\n_Reply *auntie off* to go back to normal._")
+            return
+        if command in AUNTIE_OFF_WORDS:
+            self.db.set_user_field(phone, "personality", None)
+            self.say(phone, "🙂 Back to friendly mode.")
+            return
+        if command in REPORT_WORDS:
+            self._send_report_card(phone, user)
+            return
         if command in PRESET_MENU_WORDS:
             self.wa.send_list(phone, "🇬🇭 *Quick reminders*: pick one, then tell me when.", "Choose",
                               [(f"gh:{p.key}", p.title, p.description) for p in PRESETS])
@@ -479,8 +521,11 @@ class VividBot:
                     marked += 1
                 except Exception:
                     log.warning("Could not put ✅ on a message of reminder %s", reminder_id, exc_info=True)
+            auntie = (self.db.get_user(phone) or {}).get("personality") == "auntie"
             if not marked:
                 self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
+            elif auntie:
+                self.say(phone, AUNTIE_PRAISE[reminder_id % len(AUNTIE_PRAISE)])
         else:
             self.say(phone, "I couldn't find that reminder. Reply *list* to see yours.")
 
@@ -521,7 +566,8 @@ class VividBot:
     def _note_pictures(self, note: dict) -> list[str]:
         """Draws a note and uploads its page(s); returns the media ids."""
         saved_at, reminder_at = self._note_times(note)
-        pages = render_sticky_note_pngs(note["title"], note["body"], saved_at, reminder_at, note["id"])
+        theme, owner = self._look(note["phone"])
+        pages = render_sticky_note_pngs(note["title"], note["body"], saved_at, reminder_at, note["id"], theme, owner)
         return [self.wa.upload_media(png, "image/png", filename=f"note-{note['id']}-{i + 1}.png")
                 for i, png in enumerate(pages)]
 
@@ -579,9 +625,10 @@ class VividBot:
     def notes_pdf_file(self, notes: list[dict]) -> tuple[str, bytes]:
         """(filename, PDF bytes) for one or more sticky notes."""
         pages = []
+        theme, owner = self._look(notes[0]["phone"]) if notes else (None, None)
         for note in notes:
             saved_at, reminder_at = self._note_times(note)
-            pages += sticky_note_pages(note["title"], note["body"], saved_at, reminder_at, note["id"])
+            pages += sticky_note_pages(note["title"], note["body"], saved_at, reminder_at, note["id"], theme, owner)
         if len(notes) == 1:
             filename = f"VIVID sticky note {notes[0]['id']}.pdf"
         else:
@@ -1082,6 +1129,10 @@ class VividBot:
         self.send_nudges()
         self.send_sms_fallbacks()
         self.db.sweep_missed(utcnow() - self.missed_after)
+        try:
+            self.send_weekly_reports()
+        except Exception:
+            log.exception("Weekly report cards failed")
         return fired
 
     def fire_due(self) -> int:
@@ -1133,6 +1184,9 @@ class VividBot:
         calendar_id = None if again else self._calendar_media(
             parse_iso(r["due_at"]).astimezone(self.tz), r["task"], f"REMINDER #{r['id']}")
         heading = "👉 *Nudge*" if again else "⏰ *Reminder*"
+        if (self.db.get_user(r["phone"]) or {}).get("personality") == "auntie":
+            lines = AUNTIE_NUDGES if again else AUNTIE_OPENERS
+            heading = lines[(r.get("nudge_count") or 0) % len(lines)] if again else lines[r["id"] % len(lines)]
         if r["vivid_kind"] == "voice" and r["audio_path"] and Path(r["audio_path"]).exists():
             self.wa.send_text(r["phone"], f"{heading} 🎙️")
             content = Path(r["audio_path"]).read_bytes()
@@ -1352,6 +1406,85 @@ class VividBot:
         return True
 
     # ------------------------------------------------------------------ helpers
+    # ------------------------------------------------------------ look & feel
+    def _look(self, phone: str) -> tuple[str | None, str | None]:
+        """(theme key, first name) for drawing someone's sticky notes."""
+        user = self.db.get_user(phone) or {}
+        return user.get("theme"), user.get("name")
+
+    def _send_themes(self, phone: str) -> None:
+        unis = ", ".join(u[1] for u in UNIVERSITIES)
+        self.say(phone, "🎨 *Sticky-note themes*\n"
+                        "• *classic* (colourful) · *pastel* · *dark* · *kente*\n"
+                        f"🎓 *University colours:* {unis}\n\n"
+                        "Reply e.g. *theme kente* or *theme knust*. Your name goes on every note.")
+
+    def _set_theme(self, phone: str, user: dict, words: str) -> None:
+        key = find_theme(words)
+        if not key:
+            self.say(phone, f"I don't have a *{words}* theme yet. Reply *themes* to see them all.")
+            return
+        self.db.set_user_field(phone, "theme", key)
+        now = self.now_local()
+        try:
+            png = render_sticky_note("Your new look", f"Every sticky note you save now comes in "
+                                     f"{THEMES[key].name}.", now, None, None, key, user.get("name"))
+            media_id = self.wa.upload_media(png, "image/png", filename=f"theme-{key}.png")
+            self.wa.send_image(phone, media_id, f"🎨 Theme set: *{THEMES[key].name}*")
+        except Exception:
+            log.warning("Could not draw the theme preview", exc_info=True)
+            self.say(phone, f"🎨 Theme set: *{THEMES[key].name}*")
+
+    def _week(self, phone: str, end_local: datetime) -> Week:
+        """The 7 days ending today: Done / Missed, notes saved, best day and the Done streak."""
+        start_day = (end_local - timedelta(days=6)).date()
+        start = datetime.combine(start_day, datetime.min.time(), tzinfo=self.tz)
+        fired = [r for r in self.db.finished_since(phone, start) if r.get("outcome") in ("done", "missed")]
+        done_days: dict = defaultdict(int)
+        for r in fired:
+            if r["outcome"] == "done":
+                done_days[parse_iso(r["fired_at"]).astimezone(self.tz).date()] += 1
+        streak, day = 0, end_local.date()
+        if not done_days.get(day):
+            day -= timedelta(days=1)       # today isn't over yet
+        while done_days.get(day):
+            streak += 1
+            day -= timedelta(days=1)
+        best = max(done_days, key=lambda d: done_days[d], default=None)
+        return Week(start_day, end_local.date(), sum(1 for r in fired if r["outcome"] == "done"),
+                    sum(1 for r in fired if r["outcome"] == "missed"), self.db.count_notes_since(phone, start),
+                    best.strftime("%A") if best else "", streak)
+
+    def _send_report_card(self, phone: str, user: dict, week: Week | None = None) -> None:
+        week = week or self._week(phone, self.now_local())
+        png = render_report_card(week, user.get("name") or "", user.get("theme"),
+                                 auntie=user.get("personality") == "auntie")
+        media_id = self.wa.upload_media(png, "image/png", filename="vivid-report-card.png")
+        self.wa.send_image(phone, media_id, f"📊 *Your week:* {week.done} done, {week.missed} missed · "
+                                            f"{week.score}%\n_Share it to your Status!_")
+
+    def send_weekly_reports(self) -> int:
+        """Sunday from 7pm: a report card for everyone who chatted in the last 24 hours (pictures can only
+        go out inside WhatsApp's 24-hour window) and had reminders this week. Once per week each."""
+        now = self.now_local()
+        if now.weekday() != 6 or now.hour < 19:
+            return 0
+        week_key = f"{now.isocalendar().year}-W{now.isocalendar().week:02d}"
+        sent = 0
+        for user in self.db.users_active_since(utcnow() - SERVICE_WINDOW):
+            if user.get("report_week") == week_key or not self.is_subscribed(user):
+                continue
+            self.db.set_user_field(user["phone"], "report_week", week_key)
+            week = self._week(user["phone"], now)
+            if not week.total:
+                continue
+            try:
+                self._send_report_card(user["phone"], user, week)
+                sent += 1
+            except Exception:
+                log.exception("Could not send a weekly report card")
+        return sent
+
     def say(self, phone: str, text: str) -> None:
         self.wa.send_text(phone, text)
 
@@ -1433,6 +1566,9 @@ class VividBot:
             + "🔁 *Repeats:* _every day at 8pm_, _every Monday_, _25th of every month_, _every year on 14 March_.\n"
             + "🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
               "hospital reviews, birthdays and more.\n"
+            + "🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "
+              "UHAS, ATU, UEW...).\n"
+            + "👵🏾 *Strict Auntie:* send *auntie on* if you need someone to chase you. 📊 *report card* for your week.\n"
             + "😴 *Snooze:* reply *10 mins*, *later*, *tonight* or *tomorrow morning* to a reminder.\n"
             + "📷 *Photos:* send a timetable, appointment card, invitation or poster and I set the reminders.\n"
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "

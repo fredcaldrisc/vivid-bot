@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from .themes import CLASSIC, Theme, theme_for
+
 FONT_DIR = Path(__file__).resolve().parent.parent / "brand" / "fonts"
 REGULAR = FONT_DIR / "DejaVuSans.ttf"
 BOLD = FONT_DIR / "DejaVuSans-Bold.ttf"
@@ -87,11 +89,32 @@ def _png(img: Image.Image) -> bytes:
     return out.getvalue()
 
 
+def _theme_colours(theme: Theme, number: int | None) -> tuple[tuple, tuple]:
+    """(paper, strip) for note #number in this theme."""
+    if theme is CLASSIC:
+        return note_colours(number)
+    paper = theme.papers[((number or 1) - 1) % len(theme.papers)]
+    return paper, theme.strip or tuple(round(c * 0.9) for c in paper)
+
+
+def _kente_band(draw: ImageDraw.ImageDraw, box: tuple, colours: tuple) -> None:
+    """A woven kente-style band: blocks of gold, green and red split by thin black threads."""
+    x0, y0, x1, y1 = box
+    block, i = 46, 0
+    for x in range(x0, x1, block):
+        main = colours[i % 3]
+        draw.rectangle((x, y0, min(x + block, x1), y1), fill=main)
+        mid = (y0 + y1) // 2
+        draw.rectangle((x, mid - 5, min(x + block, x1), mid + 5), fill=colours[(i + 1) % 3])   # cross-weave
+        draw.rectangle((x, y0, min(x + 4, x1), y1), fill=colours[3])                          # black thread
+        i += 1
+
+
 def _draw_page(height: int, header: str, title_lines: list[str], title_font, body_lines: list[str], body_font,
                step: int, footer_lines: list[tuple[str, str, tuple]],
-               colours: tuple[tuple, tuple] = (YELLOW, YELLOW_DARK)) -> Image.Image:
+               colours: tuple[tuple, tuple] = (YELLOW, YELLOW_DARK), theme: Theme = CLASSIC) -> Image.Image:
     paper, strip = colours
-    img = Image.new("RGB", (SIZE, height), BG)
+    img = Image.new("RGB", (SIZE, height), theme.background)
     note = (NOTE[0], NOTE[1], NOTE[2], height - 70)
 
     # Soft shadow, then the note itself.
@@ -101,21 +124,29 @@ def _draw_page(height: int, header: str, title_lines: list[str], title_font, bod
     img.paste(blurred, (0, 0), blurred)
     draw = ImageDraw.Draw(img)
     draw.rectangle(note, fill=paper)
-    draw.rectangle((note[0], note[1], note[2], note[1] + 18), fill=strip)              # sticky strip
-    draw.rectangle((SIZE // 2 - 110, note[1] - 28, SIZE // 2 + 110, note[1] + 26), fill=(232, 224, 204))  # tape
+    if theme.pattern == "kente":
+        _kente_band(draw, (note[0], note[1], note[2], note[1] + 40), theme.band)
+    elif theme.badge:
+        draw.rectangle((note[0], note[1], note[2], note[1] + 26), fill=theme.band[0])
+        draw.rectangle((note[0], note[1] + 26, note[2], note[1] + 36), fill=theme.band[1])
+    else:
+        draw.rectangle((note[0], note[1], note[2], note[1] + 18), fill=strip)          # sticky strip
+    tape = (90, 90, 100) if theme.key == "dark" else (232, 224, 204)
+    draw.rectangle((SIZE // 2 - 110, note[1] - 28, SIZE // 2 + 110, note[1] + 26), fill=tape)
 
     left, right = note[0] + PAD, note[2] - PAD
     y = note[1] + 70
     small = _font(BOLD, 30)
-    draw.text((left, y), header, font=small, fill=MUTED)
-    draw.text((right, y), "VIVID", font=small, fill=ACCENT, anchor="ra")
+    draw.text((left, y), header, font=small, fill=theme.muted)
+    brand = f"{theme.badge}  ·  VIVID" if theme.badge else "VIVID"
+    draw.text((right, y), brand, font=small, fill=theme.accent, anchor="ra")
     y += 62
     for line in title_lines:
-        draw.text((left, y), line, font=title_font, fill=INK)
+        draw.text((left, y), line, font=title_font, fill=theme.ink)
         y += int(title_font.size * 1.26)
     y += 18
     for line in body_lines:
-        draw.text((left, y), line, font=body_font, fill=INK)
+        draw.text((left, y), line, font=body_font, fill=theme.ink)
         y += step
 
     footer_font, footer_bold = _font(REGULAR, 32), _font(BOLD, 32)
@@ -123,17 +154,27 @@ def _draw_page(height: int, header: str, title_lines: list[str], title_font, bod
     draw.line((left, footer_top - 26, right, footer_top - 26), fill=strip, width=4)
     for i, (label, value, colour) in enumerate(footer_lines):
         fy = footer_top + i * 48
+        colour = theme.accent if label == "Reminder" else theme.muted
         draw.text((left, fy), label, font=footer_bold, fill=colour)
-        draw.text((left + 190, fy), value, font=footer_font, fill=colour if label == "Reminder" else INK)
+        draw.text((left + 190, fy), value, font=footer_font, fill=colour if label == "Reminder" else theme.ink)
     return img
 
 
+def _label(number: int | None, owner: str | None) -> str:
+    first = (owner or "").split()[0].upper()[:14] if (owner or "").strip() else ""
+    name = f"{first}'S NOTE" if first else "STICKY NOTE"
+    return f"{name}{f'  #{number}' if number else ''}"
+
+
 def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
-                      number: int | None = None) -> list[Image.Image]:
+                      number: int | None = None, theme: str | None = None,
+                      owner: str | None = None) -> list[Image.Image]:
     """Draws a note in full, however long. Short notes are a 1080×1080 square; longer ones grow
-    taller (up to a phone-screen height) and then continue on further pages marked 1/3, 2/3..."""
+    taller (up to a phone-screen height) and then continue on further pages marked 1/3, 2/3...
+    `theme` is a key from vivid/themes.py; `owner` puts their name on the note ("AMA'S NOTE #3")."""
     width = NOTE[2] - NOTE[0] - 2 * PAD
-    colours = note_colours(number)
+    look = theme_for(theme)
+    colours = _theme_colours(look, number)
     title_font = _font(BOLD, 54)
     title_lines = _wrap(title.strip() or "Note", title_font, width)[:3]
     footer = [("Saved", when_text(saved_at), MUTED)]
@@ -150,8 +191,8 @@ def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: da
         font, step = _font(REGULAR, size), int(size * 1.38)
         lines = _wrap(body.strip(), font, width)
         if head_h + title_h + len(lines) * step + foot_h <= SIZE:
-            header = f"STICKY NOTE{f'  #{number}' if number else ''}"
-            return [_draw_page(SIZE, header, title_lines, title_font, lines, font, step, footer, colours)]
+            header = _label(number, owner)
+            return [_draw_page(SIZE, header, title_lines, title_font, lines, font, step, footer, colours, look)]
 
     # A long note: fixed readable font, pages as tall as needed, nothing cut off.
     font, step = _font(REGULAR, BODY_SIZE), BODY_STEP
@@ -174,22 +215,23 @@ def sticky_note_pages(title: str, body: str, saved_at: datetime, reminder_at: da
         top = head_h + (title_h if i == 0 else cont_title_h)
         height = max(SIZE, min(MAX_HEIGHT, top + len(chunk) * step + foot_h))
         page_no = f"  ·  {i + 1}/{len(chunks)}" if len(chunks) > 1 else ""
-        header = f"STICKY NOTE{f'  #{number}' if number else ''}{page_no}"
+        header = f"{_label(number, owner)}{page_no}"
         pages.append(_draw_page(height, header, first_title if i == 0 else cont_title,
-                                title_font if i == 0 else cont_font, chunk, font, step, footer, colours))
+                                title_font if i == 0 else cont_font, chunk, font, step, footer, colours, look))
     return pages
 
 
 def render_sticky_note_pngs(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
-                            number: int | None = None) -> list[bytes]:
+                            number: int | None = None, theme: str | None = None,
+                            owner: str | None = None) -> list[bytes]:
     """PNG bytes for each page of the note (usually just one)."""
-    return [_png(p) for p in sticky_note_pages(title, body, saved_at, reminder_at, number)]
+    return [_png(p) for p in sticky_note_pages(title, body, saved_at, reminder_at, number, theme, owner)]
 
 
 def render_sticky_note(title: str, body: str, saved_at: datetime, reminder_at: datetime | None = None,
-                       number: int | None = None) -> bytes:
+                       number: int | None = None, theme: str | None = None, owner: str | None = None) -> bytes:
     """PNG bytes of the note's first page."""
-    return render_sticky_note_pngs(title, body, saved_at, reminder_at, number)[0]
+    return render_sticky_note_pngs(title, body, saved_at, reminder_at, number, theme, owner)[0]
 
 
 def notes_pdf(pages: list[Image.Image]) -> bytes:

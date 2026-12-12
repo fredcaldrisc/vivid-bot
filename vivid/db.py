@@ -91,7 +91,10 @@ REMINDER_MIGRATIONS = {
     "last_sent_at": "TEXT",                      # last time the reminder went out on WhatsApp
     "repeat": "TEXT",                            # daily | weekdays | weekly | monthly | yearly (NULL: once)
 }
-USER_MIGRATIONS = {"plan": "TEXT"}               # standard | premium
+USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium
+                   "theme": "TEXT",              # sticky-note theme key (vivid/themes.py)
+                   "personality": "TEXT",        # None (friendly) | "auntie"
+                   "report_week": "TEXT"}        # ISO week of the last weekly report card sent
 PAYMENT_MIGRATIONS = {"plan": "TEXT"}
 TRANSCRIPT_MIGRATIONS = {"study": "TEXT"}         # study notes (JSON): summary, key points, questions, flashcards
 DELIVERY_RANK = {"failed": 0, "sent": 1, "delivered": 2, "read": 3}
@@ -157,6 +160,19 @@ class Database:
         user = dict(row)
         user["draft"] = json.loads(user["draft"]) if user["draft"] else None
         return user
+
+    def set_user_field(self, phone: str, field: str, value) -> None:
+        if field not in ("theme", "personality", "report_week"):
+            raise ValueError(field)
+        self._exec(f"UPDATE users SET {field} = ? WHERE phone = ?", (value, phone))
+
+    def users_active_since(self, since: datetime) -> list[dict]:
+        rows = self._exec("SELECT * FROM users WHERE last_inbound_at >= ?", (iso(since),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_notes_since(self, phone: str, since: datetime) -> int:
+        return self._exec("SELECT COUNT(*) FROM notes WHERE phone = ? AND created_at >= ?",
+                          (phone, iso(since))).fetchone()[0]
 
     def touch_inbound(self, phone: str) -> None:
         self._exec("UPDATE users SET last_inbound_at = ? WHERE phone = ?", (iso(utcnow()), phone))

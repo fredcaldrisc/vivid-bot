@@ -1384,3 +1384,73 @@ def test_ghana_quick_reminders_menu_and_birthday_wish(env):
     bday = [r for r in bot.db.pending_reminders(PHONE) if r["id"] != ecg["id"]][0]
     assert bday["repeat"] == "yearly" and bday["task"] == "wish sister Ama happy birthday"
     assert "sister Ama's birthday" in bday["reminder_text"] and "Many more years" in bday["reminder_text"]
+
+
+def test_themes_university_colours_and_name_on_notes(env):
+    from vivid.stickynote import sticky_note_pages
+    from vivid.themes import THEMES, find_theme
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    for name in ("knust", "ug", "ucc", "uhas", "atu", "umat", "uenr", "uew", "kente", "dark", "pastel"):
+        assert name in THEMES
+    assert find_theme("winneba") == "uew" and find_theme("legon") == "ug" and find_theme("paint") is None
+    webhook(client, text_msg("themes"))
+    assert "KNUST" in wa.last_text() and "UHAS" in wa.last_text() and "kente" in wa.last_text()
+    webhook(client, text_msg("theme winneba"))
+    assert wa.sent[-1][0] == "image" and "UEW" in wa.sent[-1][2]
+    assert bot.db.get_user(PHONE)["theme"] == "uew"
+    webhook(client, text_msg("theme hogwarts"))
+    assert "themes" in wa.last_text()
+    assert bot.db.get_user(PHONE)["theme"] == "uew"
+    # Every theme draws (short and long notes).
+    now = bot.now_local()
+    for key in THEMES:
+        assert sticky_note_pages("Title", "Body " * 400, now, now, 3, key, "Ama Mensah")
+
+
+def test_strict_auntie_mode(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("strict auntie"))
+    assert "Auntie mode is ON" in wa.last_text()
+    create_reminder(client)
+    make_due(bot)
+    bot.fire_due()
+    reminder = [m for m in wa.sent if m[0] == "buttons"][-1]
+    assert "Auntie" in reminder[2]
+    webhook(client, text_msg("auntie off"))
+    assert bot.db.get_user(PHONE)["personality"] is None
+
+
+def test_report_card(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.fire_due()
+    [r] = bot.db.finished_since(PHONE, bot.now_local() - timedelta(days=1))
+    bot.db.set_outcome(PHONE, r["id"], "done")
+    webhook(client, text_msg("report card"))
+    assert wa.sent[-1][0] == "image" and "1 done" in wa.sent[-1][2] and "100%" in wa.sent[-1][2]
+    week = bot._week(PHONE, bot.now_local())
+    assert week.done == 1 and week.missed == 0 and week.streak == 1
+
+
+def test_weekly_report_goes_out_once_on_sunday_evening(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.fire_due()
+    [r] = bot.db.finished_since(PHONE, bot.now_local() - timedelta(days=1))
+    bot.db.set_outcome(PHONE, r["id"], "done")
+    real_now = bot.now_local()
+    days = (6 - real_now.weekday()) % 7
+    sunday = (real_now + timedelta(days=days)).replace(hour=19, minute=30)
+    bot.now_local = lambda: sunday.replace(hour=10)
+    assert bot.send_weekly_reports() == 0                  # Sunday morning: not yet
+    bot.now_local = lambda: sunday
+    bot._week = lambda phone, end: __import__("vivid.reportcard", fromlist=["Week"]).Week(
+        sunday.date(), sunday.date(), 3, 1, 2, "Monday", 2)
+    assert bot.send_weekly_reports() == 1
+    assert bot.send_weekly_reports() == 0                  # only once a week
