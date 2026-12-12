@@ -29,6 +29,7 @@ from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
 from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
+from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, PRESETS
 from .repeat import LABELS as REPEAT_LABELS, next_occurrence
 from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
@@ -313,6 +314,10 @@ class VividBot:
         if command in LIST_WORDS:
             self._send_list(phone)
             return
+        if command in PRESET_MENU_WORDS:
+            self.wa.send_list(phone, "🇬🇭 *Quick reminders*: pick one, then tell me when.", "Choose",
+                              [(f"gh:{p.key}", p.title, p.description) for p in PRESETS])
+            return
         if command in NOTES_WORDS:
             self._send_notes_list(phone)
             return
@@ -377,7 +382,8 @@ class VividBot:
         if msg.get("type") == "button":  # template quick-reply
             return (msg.get("button") or {}).get("payload", "")
         interactive = msg.get("interactive") or {}
-        return (interactive.get("button_reply") or {}).get("id", "")
+        reply = interactive.get("button_reply") or interactive.get("list_reply") or {}
+        return reply.get("id", "")
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
@@ -397,6 +403,12 @@ class VividBot:
             minutes, _, target = raw_id.partition(":")
             if minutes.isdigit() and target.isdigit():
                 self._snooze(phone, int(target), self.now_local() + timedelta(minutes=int(minutes)))
+            return
+        if action == "gh" and raw_id in PRESETS_BY_KEY:  # a quick reminder picked from the list
+            p = PRESETS_BY_KEY[raw_id]
+            self.db.set_state(phone, "awaiting_time", {"task": p.task, "who": "", "preset": p.key,
+                                                       "casual_kind": "text", "language": "en"})
+            self.say(phone, p.ask)
             return
         if action == "ph":  # "ph:all" / "ph:cancel" after reading a photo
             user = self.db.get_user(phone) or {}
@@ -921,6 +933,7 @@ class VividBot:
         draft = {
             "task": result.task, "who": result.who, "casual_text": text,
             "casual_kind": msg["type"], "language": result.language,
+            "repeat": None if result.repeat == "none" else result.repeat,
         }
         due = self._to_utc(result.due_local)
         if due is None:
@@ -949,6 +962,11 @@ class VividBot:
             draft["task"] = result.task
         if not draft.get("who") and result.who:
             draft["who"] = result.who
+        if result.repeat != "none":
+            draft["repeat"] = result.repeat
+        if draft.get("preset"):
+            self._save_preset(phone, draft, due)
+            return
         self._ask_for_vivid(phone, draft, due)
 
     def _ask_for_vivid(self, phone: str, draft: dict, due) -> None:
@@ -959,10 +977,11 @@ class VividBot:
         draft["due_at"] = iso(due)
         self.db.set_state(phone, "awaiting_vivid", draft)
         who = f"\n👤 Who: {draft['who']}" if draft.get("who") else ""
+        again = f"\n🔁 {REPEAT_LABELS[draft['repeat']]}" if draft.get("repeat") in REPEAT_LABELS else ""
         self.say(
             phone,
             f"📝 *{draft.get('task') or 'Reminder'}*\n"
-            f"🕐 {fmt_time(due.astimezone(self.tz))}{who}\n\n"
+            f"🕐 {fmt_time(due.astimezone(self.tz))}{who}{again}\n\n"
             "✨ *Vivid description?* Type it or send a voice note.\n"
             "_cancel_ to discard",
         )
@@ -1009,16 +1028,42 @@ class VividBot:
             audio_path=audio_path,
             audio_mime=audio_mime,
             due_at=iso(due),
+            repeat=draft.get("repeat"),
         )
+        voice = "\n🎙️ Your voice note plays then" if vivid_kind == "voice" else ""
+        self._confirm_set(phone, reminder_id, task, due, draft.get("repeat"), voice, calendar_job.result())
+
+    def _confirm_set(self, phone: str, reminder_id: int, task: str, due, repeat: str | None, extra: str = "",
+                     calendar_id: str | None = None) -> None:
         self.db.set_state(phone, "idle")
         when = due.astimezone(self.tz)
-        voice = "\n🎙️ Your voice note plays then" if vivid_kind == "voice" else ""
+        again = f"\n🔁 {REPEAT_LABELS[repeat]}" if repeat in REPEAT_LABELS else ""
+        if calendar_id is None:
+            calendar_id = self._calendar_media(when, task, "REMINDER")
         self.wa.send_buttons(
             phone,
-            f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{voice}",
+            f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{again}{extra}",
             [(f"cancel:{reminder_id}", "🗑️ Cancel")],
-            image_id=calendar_job.result(),
+            image_id=calendar_id,
         )
+
+    def _save_preset(self, phone: str, draft: dict, due) -> None:
+        """A quick reminder from the Ghana list: no vivid description needed."""
+        p = PRESETS_BY_KEY[draft["preset"]]
+        who = draft.get("who") or ""
+        task = p.task.replace("{who}", who or "them").strip()
+        message = p.message
+        if p.wish:
+            try:
+                wish = self.ai.wish(p.wish, who)
+            except AIError:
+                wish = f"Happy {p.wish}{', ' + who if who else ''}! Wishing you many more years. 🎉"
+            whose = f"{who}'s" if who else "a special"
+            message = f"Today is {whose} {p.wish}! Here's a message you can send: {wish}"
+        repeat = draft.get("repeat") or p.repeat
+        reminder_id = self.db.add_reminder(phone=phone, task=task, who=who or None, vivid_kind="text",
+                                           vivid_text=None, reminder_text=message, due_at=iso(due), repeat=repeat)
+        self._confirm_set(phone, reminder_id, task, due, repeat)
 
     def _calendar_media(self, when: datetime, task: str, label: str = "") -> str | None:
         """The month calendar with the reminder's date coloured in, uploaded; None if that fails."""
@@ -1346,7 +1391,8 @@ class VividBot:
         icon = "🎙️" if r["vivid_kind"] == "voice" else "📝"
         who = f" ({r['who']})" if r.get("who") and r["who"].lower() not in r["task"].lower() else ""
         when = fmt_time(parse_iso(r[when_field]).astimezone(self.tz))
-        return f"#{r['id']} {icon} {when}: {r['task']}{who}"
+        again = " 🔁" if r.get("repeat") else ""
+        return f"#{r['id']} {icon} {when}: {r['task']}{who}{again}"
 
     def _send_list(self, phone: str) -> None:
         upcoming = self.db.pending_reminders(phone)
@@ -1384,6 +1430,9 @@ class VividBot:
             "3️⃣ At that time I send it to you on WhatsApp, and keep nudging you until you tap *✅ Done*.\n"
             + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n"
                if self.premium_enabled else "")
+            + "🔁 *Repeats:* _every day at 8pm_, _every Monday_, _25th of every month_, _every year on 14 March_.\n"
+            + "🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
+              "hospital reviews, birthdays and more.\n"
             + "😴 *Snooze:* reply *10 mins*, *later*, *tonight* or *tomorrow morning* to a reminder.\n"
             + "📷 *Photos:* send a timetable, appointment card, invitation or poster and I set the reminders.\n"
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "

@@ -68,6 +68,8 @@ FEATURES = [
     ("✨ Vivid descriptions", "Add the details that matter (who, where, why) so the reminder tells you exactly what to do."),
     ("👉 Nudges until Done", "VIVID keeps nudging you on WhatsApp until you tap Done, so nothing slips."),
     ("📌 Sticky notes", "Send anything you want to keep and VIVID saves it as a sticky note with the date and time. If it mentions a time, the reminder is set for you."),
+    ("🔁 Repeating reminders", "“Every day at 8pm”, “every Monday”, “25th of every month”, “every year on 14 March”: set it once and VIVID keeps reminding."),
+    ("🇬🇭 Ghana quick reminders", "ECG prepaid top-up, rent, school fees, DStv / GOtv, susu, hospital reviews, medicine, and birthdays with a ready-made message to send."),
     ("📷 Photo to reminders", "Snap a lecture timetable, exam schedule, hospital appointment card, invitation or poster. VIVID finds every date and sets the reminders, weekly classes included."),
     ("😴 Easy snooze", "Not now? Reply “10 mins”, “later”, “tonight” or “tomorrow morning”, or tap a button, and VIVID reminds you again."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
@@ -174,6 +176,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
   <li class="card"><h3>10 mins · later · tomorrow morning</h3><p>Snooze the reminder you just got.</p></li>
   <li class="card"><h3>📷 a photo</h3><p>Send a timetable, appointment card or invitation and VIVID sets the reminders.</p></li>
+  <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>

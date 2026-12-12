@@ -33,7 +33,14 @@ Read the user's message and extract:
   "awia" afternoon, "anwummerɛ" evening, "anadwo" night, "ɔkyena" tomorrow, "nnɛ" today,
   "nnɔnsia" six o'clock). For a note, the date and time of the event it mentions (e.g. the
   meeting time), if it is in the future. Empty string if no time can be determined.
-- language: "tw" if the user mainly wrote Twi, otherwise "en"."""
+- repeat: how often it repeats: "daily" (every day, each morning, daily, "da biara"), "weekdays" (every
+  weekday, Monday to Friday), "weekly" (every Monday, every week, weekly), "monthly" (every month, monthly,
+  "on the 25th of every month"), "yearly" (every year, birthdays, anniversaries); "none" if it happens once.
+  For a repeating reminder, due_local is the first time it happens.
+- language: "tw" if the user mainly wrote Twi, otherwise "en".
+
+If a date is given with no time, use 08:00. If a date (day and month) has already passed this year, use
+next year."""
 
 REWRITE_SYSTEM = """You are VIVID, a WhatsApp reminder assistant. A user has saved a detailed ("vivid")
 description of something they want to be reminded about. Rewrite it as the reminder message
@@ -128,6 +135,16 @@ class PhotoPlan(BaseModel):
     items: list[PhotoItem]
 
 
+WISH_SYSTEM = """You write a short, warm WhatsApp message (1 to 3 sentences, one or two emojis) that the user
+can send on someone's birthday or anniversary. Ghanaian warmth is welcome (e.g. "Ayekoo", "God bless you",
+"many more years"). Address the person by name if given; match the relationship (sister, mum, boss, wife).
+Reply with the message only."""
+
+
+class Wish(BaseModel):
+    message: str
+
+
 class Detection(BaseModel):
     language: Literal["en", "tw", "mixed"]
     title: str
@@ -140,6 +157,7 @@ class Understanding(BaseModel):
     who: str = Field(description="Other person involved, e.g. 'driver Kwame', or empty")
     due_local: str = Field(description='"YYYY-MM-DDTHH:MM" local time, or empty string')
     language: str = Field(description='"en" or "tw"')
+    repeat: Literal["none", "daily", "weekdays", "weekly", "monthly", "yearly"] = "none"
 
     @property
     def is_reminder(self) -> bool:
@@ -211,6 +229,10 @@ class ReminderAI:
                 f"Caption from the user: {caption or '(none)'}")
         return self._parse(PHOTO_SYSTEM, [block, {"type": "text", "text": note}], PhotoPlan,
                            model=self.model, max_tokens=8000)
+
+    def wish(self, occasion: str, who: str) -> str:
+        """A ready-made birthday or anniversary message for the user to send."""
+        return self._parse(WISH_SYSTEM, f"Occasion: {occasion}\nFor: {who or 'someone special'}", Wish).message.strip()
 
     def study_notes(self, transcript: str) -> StudyNotes:
         """Summary, key points, practice questions and flashcards (main model: quality matters here)."""

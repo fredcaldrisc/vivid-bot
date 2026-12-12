@@ -1336,3 +1336,51 @@ def test_study_notes_for_a_transcript(env):
     doc = Document(io.BytesIO(wa.docx[-1]))
     texts = [p.text for p in doc.paragraphs]
     assert "Practice questions" in texts and any("Basic unit of life" in t for t in texts)
+
+
+def test_typed_repeat_is_kept_and_rebooked(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    real = bot.ai.understand
+    bot.ai.understand = lambda text, now: real(text, now).model_copy(update={"repeat": "daily"})
+    create_reminder(client, casual="Remind me to call mom every day at 6:30pm")
+    assert "every day" in wa.sent[-1][2]
+    [r] = bot.db.pending_reminders(PHONE)
+    assert r["repeat"] == "daily"
+    make_due(bot)
+    bot.fire_due()
+    [nxt] = bot.db.pending_reminders(PHONE)
+    assert nxt["id"] != r["id"] and nxt["repeat"] == "daily" and nxt["reminder_text"] == r["reminder_text"]
+    webhook(client, text_msg("list"))
+    assert "🔁" in wa.last_text()
+
+
+def test_ghana_quick_reminders_menu_and_birthday_wish(env):
+    from vivid.ai import Understanding
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    sent_lists = []
+    bot.wa.send_list = lambda to, text, button, rows: sent_lists.append(rows) or "wamid.list"
+    webhook(client, text_msg("ghana"))
+    ids = [row[0] for row in sent_lists[-1]]
+    assert "gh:ecg" in ids and "gh:birthday" in ids and len(ids) <= 10
+    assert all(len(row[1]) <= 24 and len(row[2]) <= 72 for row in sent_lists[-1])
+
+    # ECG: picked from the list (a list reply), then just the time; repeats monthly, no vivid step.
+    webhook(client, {"from": PHONE, "id": "wamid.ecg", "type": "interactive",
+                     "interactive": {"type": "list_reply", "list_reply": {"id": "gh:ecg", "title": "ECG"}}})
+    assert "ECG top-up" in wa.last_text()
+    webhook(client, text_msg("25th at 9pm"))
+    [ecg] = bot.db.pending_reminders(PHONE)
+    assert ecg["repeat"] == "monthly" and "ECG prepaid" in ecg["reminder_text"] and "every month" in wa.sent[-1][2]
+
+    # Birthday: whose and when, with a ready-made message to send.
+    due = (bot.now_local() + timedelta(days=30)).strftime("%Y-%m-%dT08:00")
+    bot.ai.understand = lambda text, now: Understanding(intent="reminder", title="Ama's birthday", task="",
+                                                        who="sister Ama", due_local=due, language="en")
+    bot.ai.wish = lambda occasion, who: "Happy birthday Ama! Many more years, God bless you. 🎉"
+    webhook(client, button_msg("gh:birthday"))
+    webhook(client, text_msg("My sister Ama, 14 March"))
+    bday = [r for r in bot.db.pending_reminders(PHONE) if r["id"] != ecg["id"]][0]
+    assert bday["repeat"] == "yearly" and bday["task"] == "wish sister Ama happy birthday"
+    assert "sister Ama's birthday" in bday["reminder_text"] and "Many more years" in bday["reminder_text"]

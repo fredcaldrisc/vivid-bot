@@ -86,6 +86,17 @@ class WhatsApp:
             interactive["header"] = {"type": "image", "image": {"id": image_id}}
         return self._send({"to": to, "type": "interactive", "interactive": interactive})
 
+    def send_list(self, to: str, text: str, button: str, rows: list[tuple[str, str, str]]) -> str | None:
+        """A list menu (up to 10 rows of (id, title max 24, description max 72)) behind one button."""
+        return self._send({
+            "to": to, "type": "interactive",
+            "interactive": {
+                "type": "list", "body": {"text": text[:1024]},
+                "action": {"button": button[:20], "sections": [{"title": "Reminders", "rows": [
+                    {"id": rid, "title": title[:24], "description": desc[:72]} for rid, title, desc in rows[:10]]}]},
+            },
+        })
+
     def send_template(
         self, to: str, name: str, lang: str, body_params: list[str], button_payloads: list[str] = ()
     ) -> str | None:
