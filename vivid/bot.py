@@ -14,6 +14,7 @@ When it is due:
   - "list" shows Upcoming / Done / Missed.
 """
 
+import json
 import logging
 import re
 import uuid
@@ -28,6 +29,8 @@ from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
 from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
+from .repeat import LABELS as REPEAT_LABELS, next_occurrence
+from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
@@ -61,6 +64,8 @@ TRANSCRIBE_RE = re.compile(r"^(?:transcribe|transcriber|transcription|transcribe
 TRANSCRIBE_STOP_WORDS = {"stop", "done", "exit", "finish", "finished", "close", "cancel", "gyae"}
 TRANSCRIPTS_WORDS = {"transcripts", "my transcripts", "transcript list"}
 TRANSCRIPT_RE = re.compile(r"^(?:open\s+)?transcript\s*#?\s*(\d+)$")
+STUDY_RE = re.compile(r"^(?:study|study notes|summary|summarise|summarize|flashcards|questions)(?:\s+(?:for|of))?"
+                      r"\s+transcript\s*#?\s*(\d+)$")
 DELETE_TRANSCRIPT_RE = re.compile(r"^(?:delete|remove)\s+transcript\s*#?\s*(\d+)$")
 DOWNLOAD_TRANSCRIPT_RE = re.compile(
     r"^(download|save|export|pdf|word|doc|docx)\s+transcript\s*#?\s*(\d+)(?:\s+(?:as\s+)?(?:a\s+)?(pdf|word|doc|docx))?$")
@@ -244,8 +249,12 @@ class VividBot:
             self.db.set_state(phone, "idle")  # anything else: leave the transcriber and carry on as usual
             user = self.db.get_user(phone)
 
+        if self._photo_media(msg):
+            self._receive_photo(phone, msg)
+            return
         if kind not in ("text", "audio"):
-            self.say(phone, "I can only read text messages and voice notes. 🙏")
+            self.say(phone, "I can read text, voice notes, and photos of timetables, appointment cards or "
+                            "invitations. 🙏")
             return
 
         if TRANSCRIBE_RE.match(command):
@@ -256,6 +265,9 @@ class VividBot:
             return
         if match := TRANSCRIPT_RE.match(command):
             self._show_transcript(phone, int(match.group(1)))
+            return
+        if match := STUDY_RE.match(command):
+            self._study_notes(phone, int(match.group(1)))
             return
         if match := DELETE_TRANSCRIPT_RE.match(command):
             ok = self.db.delete_transcript(phone, int(match.group(1)))
@@ -330,6 +342,11 @@ class VividBot:
         if match := DONE_RE.match(command):
             self._mark_done(phone, int(match.group(1)))
             return
+        if user["state"] == "idle" and (snooze_to := parse_snooze(command, self.now_local())):
+            target = self.db.latest_snoozable(phone)
+            if target:
+                self._snooze(phone, target["id"], snooze_to)
+                return
         if command in DONE_WORDS and user["state"] == "idle":
             latest = self.db.latest_open(phone)
             if latest:
@@ -350,6 +367,8 @@ class VividBot:
             self._receive_vivid(phone, msg, user["draft"] or {})
         elif state == "awaiting_time":
             self._receive_time(phone, msg, user["draft"] or {})
+        elif state == "photo_confirm" and (picked := self._photo_choice(command, user["draft"] or {})) is not None:
+            self._set_photo_reminders(phone, user["draft"] or {}, picked)
         else:
             self._receive_casual(phone, msg)
 
@@ -367,10 +386,28 @@ class VividBot:
             if user and self.is_subscribed(user):
                 self._open_transcriber(phone, user)
             return
-        if action == "tx":  # "tx:pdf:5" / "tx:docx:5": a transcript as a file
+        if action == "tx":  # "tx:pdf:5" / "tx:docx:5": a transcript as a file; "tx:study:5": study notes
             fmt, _, target = raw_id.partition(":")
-            if target.isdigit():
+            if target.isdigit() and fmt == "study":
+                self._study_notes(phone, int(target))
+            elif target.isdigit():
                 self._download_transcript(phone, int(target), "pdf" if fmt == "pdf" else "docx")
+            return
+        if action == "snooze":  # "snooze:10:5" = 10 minutes, reminder 5
+            minutes, _, target = raw_id.partition(":")
+            if minutes.isdigit() and target.isdigit():
+                self._snooze(phone, int(target), self.now_local() + timedelta(minutes=int(minutes)))
+            return
+        if action == "ph":  # "ph:all" / "ph:cancel" after reading a photo
+            user = self.db.get_user(phone) or {}
+            if user.get("state") != "photo_confirm":
+                return
+            if raw_id == "all":
+                draft = user.get("draft") or {}
+                self._set_photo_reminders(phone, draft, list(range(len(draft.get("items", [])))))
+            else:
+                self.db.set_state(phone, "idle")
+                self.say(phone, "Okay, nothing set.")
             return
         if action == "dl":  # "dl:image:3", "dl:pdf:all" from the download question
             fmt, _, target = raw_id.partition(":")
@@ -396,6 +433,15 @@ class VividBot:
                 except Exception:
                     log.exception("Could not open reminder %s", reminder_id)
                     self.say(phone, "Sorry, I couldn't load that reminder. 😕")
+
+    def _snooze(self, phone: str, reminder_id: int, when: datetime) -> None:
+        reminder = self.db.get_reminder(reminder_id)
+        if not reminder or reminder["phone"] != phone or not self.db.snooze_reminder(phone, reminder_id, when):
+            self.say(phone, "That reminder can't be snoozed. Reply *list* to see yours.")
+            return
+        hour = when.strftime("%I").lstrip("0") or "12"
+        day = "" if when.date() == self.now_local().date() else f"{when:%a %d %b} "
+        self.say(phone, f"😴 Snoozed · *{reminder['task']}* · {day}{hour}:{when:%M} {when:%p}")
 
     def _delete_everything(self, phone: str) -> None:
         for path in self.db.delete_user_data(phone):
@@ -603,6 +649,86 @@ class VividBot:
             extra = f" Its reminder #{note['reminder_id']} was cancelled too."
         self.say(phone, f"🗑️ Sticky note #{note_id} deleted.{extra}")
 
+    # ------------------------------------------------------------ photo to reminders
+    @staticmethod
+    def _photo_media(msg: dict) -> tuple[str, str] | None:
+        """(media id, mime) of a photo, or of an image / PDF sent as a file."""
+        kind = msg.get("type")
+        media = (msg.get(kind) or {}) if kind in ("image", "document") else {}
+        mime = (media.get("mime_type") or ("image/jpeg" if kind == "image" else "")).split(";")[0]
+        if kind == "image" or mime in ("application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"):
+            return (media.get("id"), mime) if media.get("id") else None
+        return None
+
+    def _receive_photo(self, phone: str, msg: dict) -> None:
+        media_id, mime = self._photo_media(msg)
+        caption = ((msg.get(msg["type"]) or {}).get("caption") or "").strip()
+        try:
+            content, real_mime = self.wa.download_media(media_id)
+            mime = (real_mime or mime).split(";")[0]
+            plan = self.ai.read_photo(content, mime, caption, self.now_local())
+        except Exception:
+            log.exception("Could not read photo")
+            self.say(phone, "Sorry, I couldn't read that. Try a clearer photo, straight on and in good light. 📷")
+            return
+        items = []
+        for item in plan.items[:30]:
+            remind, event = self._to_utc(item.remind_local), self._to_utc(item.event_local)
+            if remind is None or event is None:
+                continue
+            if remind <= utcnow():
+                remind = event - timedelta(minutes=15)
+            if remind <= utcnow() and item.repeat == "none":
+                continue
+            items.append({"title": item.title, "message": item.message, "event_at": iso(event),
+                          "remind_at": iso(remind), "repeat": None if item.repeat == "none" else item.repeat})
+        if not items:
+            self.say(phone, "📷 I couldn't find any upcoming dates or times in that. "
+                            "Send a timetable, appointment card, invitation or poster.")
+            return
+        self.db.set_state(phone, "photo_confirm", {"items": items})
+        lines = [f"📷 *Found {len(items)}*"]
+        for i, it in enumerate(items, 1):
+            event = parse_iso(it["event_at"]).astimezone(self.tz)
+            remind = parse_iso(it["remind_at"]).astimezone(self.tz)
+            again = f" · {REPEAT_LABELS[it['repeat']]}" if it.get("repeat") else ""
+            lines.append(f"{i}. *{it['title']}* · {fmt_time(event)}{again}\n    🔔 {fmt_time(remind)}")
+        lines.append("\nSet them all, or reply the numbers you want, e.g. *1 3*.")
+        self.wa.send_buttons(phone, "\n".join(lines)[:1024], [("ph:all", "✅ Set all"), ("ph:cancel", "❌ Cancel")])
+
+    @staticmethod
+    def _photo_choice(command: str, draft: dict) -> list[int] | None:
+        """Which items they want: "yes"/"all" = every one, "1 3" = those; None if it's not an answer."""
+        count = len(draft.get("items", []))
+        if command in {"yes", "y", "ok", "okay", "all", "set all", "set them", "yes all", "aane", "yoo"}:
+            return list(range(count))
+        numbers = re.findall(r"\d+", command)
+        if numbers and re.fullmatch(r"[\d\s,&and]+", command):
+            picked = sorted({int(n) - 1 for n in numbers if 1 <= int(n) <= count})
+            return picked or None
+        return None
+
+    def _set_photo_reminders(self, phone: str, draft: dict, picked: list[int]) -> None:
+        items = [draft["items"][i] for i in picked if i < len(draft.get("items", []))]
+        self.db.set_state(phone, "idle")
+        lines = []
+        for it in items:
+            rid = self.db.add_reminder(phone=phone, task=it["title"], vivid_kind="text", vivid_text=None,
+                                       reminder_text=it["message"], due_at=it["remind_at"], repeat=it.get("repeat"))
+            remind = parse_iso(it["remind_at"]).astimezone(self.tz)
+            again = f" · {REPEAT_LABELS[it['repeat']]}" if it.get("repeat") else ""
+            lines.append(f"#{rid} {it['title']} · 🔔 {fmt_time(remind)}{again}")
+        if not items:
+            self.say(phone, "Okay, nothing set.")
+            return
+        text = f"✅ *{len(items)} reminder{'s' if len(items) != 1 else ''} set*\n" + "\n".join(lines)
+        first = parse_iso(items[0]["remind_at"]).astimezone(self.tz)
+        calendar_id = self._calendar_media(first, items[0]["title"], "NEXT")
+        if calendar_id:
+            self.wa.send_image(phone, calendar_id, text[:1024])
+        else:
+            self.say(phone, text)
+
     # ------------------------------------------------------------ transcriber (Premium)
     @staticmethod
     def _audio_id(msg: dict) -> str | None:
@@ -695,7 +821,34 @@ class VividBot:
         limit = 3400
         shown = body if len(body) <= limit else body[:limit].rsplit(" ", 1)[0] + " …\n\n_(Full text in the PDF or Word file.)_"
         self.say(phone, f"📝 *Transcript #{t['id']}: {t['title']}*\n_{label}_\n\n{shown}")
-        self.wa.send_buttons(phone, f"Save transcript #{t['id']} as a file:",
+        self.wa.send_buttons(phone, f"Transcript #{t['id']}:",
+                             [(f"tx:pdf:{t['id']}", "📄 PDF"), (f"tx:docx:{t['id']}", "📝 Word document"),
+                              (f"tx:study:{t['id']}", "🧠 Study notes")])
+
+    def _study_notes(self, phone: str, transcript_id: int) -> None:
+        """Summary, key points, practice questions and flashcards, in the chat and in the PDF / Word file."""
+        t = self.db.get_transcript(phone, transcript_id)
+        if not t:
+            self.say(phone, "I couldn't find that transcript. Reply *transcripts* to see yours.")
+            return
+        if not t.get("study"):
+            self.say(phone, "⏳ Making study notes…")
+            try:
+                notes = self.ai.study_notes(t["translation"] or t["text"])
+            except AIError:
+                log.exception("Study notes failed for transcript %s", transcript_id)
+                self.say(phone, "Sorry, I couldn't make study notes just now. Please try again in a minute. 🙏")
+                return
+            t["study"] = notes.model_dump_json()
+            self.db.set_transcript_study(transcript_id, t["study"])
+        study = json.loads(t["study"])
+        points = "\n".join(f"• {p}" for p in study["key_points"])
+        questions = "\n".join(f"{i}. {q['question']}" for i, q in enumerate(study["questions"], 1))
+        text = (f"🧠 *Study notes: {t['title']}*\n\n*Summary*\n{study['summary']}\n\n*Key points*\n{points}\n\n"
+                f"*Practice questions*\n{questions}\n\n"
+                f"_Answers and {len(study['flashcards'])} flashcards are in the PDF and Word file._")
+        self.say(phone, text[:4000])
+        self.wa.send_buttons(phone, f"Study notes #{t['id']} as a file:",
                              [(f"tx:pdf:{t['id']}", "📄 PDF"), (f"tx:docx:{t['id']}", "📝 Word document")])
 
     def _download_transcript(self, phone: str, transcript_id: int, fmt: str | None) -> None:
@@ -708,7 +861,8 @@ class VividBot:
                                  [(f"tx:pdf:{t['id']}", "📄 PDF"), (f"tx:docx:{t['id']}", "📝 Word document")])
             return
         created = parse_iso(t["created_at"]).astimezone(self.tz)
-        args = (t["title"], created, t["language"], t["text"], t["translation"], t["id"])
+        args = (t["title"], created, t["language"], t["text"], t["translation"], t["id"],
+                json.loads(t["study"]) if t.get("study") else None)
         safe_title = re.sub(r"[^\w\s-]", "", t["title"]).strip()[:40] or "Transcript"
         try:
             if fmt == "pdf":
@@ -906,6 +1060,7 @@ class VividBot:
         return wamid, ("awaiting_play" if r["vivid_kind"] == "voice" else "sent")
 
     def _fire(self, r: dict) -> None:
+        self._book_next(r)
         try:
             wamid, status = self._send_out(r)
             self.db.set_reminder_status(r["id"], status)
@@ -915,9 +1070,20 @@ class VividBot:
             self.db.set_reminder_status(r["id"], "failed", str(exc)[:500])
             self._send_sms(self.db.get_reminder(r["id"]))
 
+    def _book_next(self, r: dict) -> None:
+        """Repeating reminder: book the next one as this one goes off."""
+        due = parse_iso(r["due_at"]).astimezone(self.tz)
+        nxt = next_occurrence(due, r.get("repeat"), after=self.now_local())
+        if nxt is None:
+            return
+        keep = ("phone", "task", "who", "casual_text", "vivid_kind", "vivid_text", "reminder_text", "audio_path",
+                "audio_mime", "repeat")
+        self.db.add_reminder(**{k: r.get(k) for k in keep}, due_at=iso(nxt))
+
     def _deliver(self, r: dict, again: bool = False) -> str | None:
         """Sends the full reminder on WhatsApp with a Done button; returns the main message id."""
-        done = [(f"done:{r['id']}", "✅ Done")]
+        done = [(f"done:{r['id']}", "✅ Done"), (f"snooze:10:{r['id']}", "⏰ 10 min"),
+                (f"snooze:60:{r['id']}", "🕐 1 hour")]
         # The first time, the month calendar sits on top with the day coloured in; nudges stay plain.
         calendar_id = None if again else self._calendar_media(
             parse_iso(r["due_at"]).astimezone(self.tz), r["task"], f"REMINDER #{r['id']}")
@@ -1218,10 +1384,13 @@ class VividBot:
             "3️⃣ At that time I send it to you on WhatsApp, and keep nudging you until you tap *✅ Done*.\n"
             + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n"
                if self.premium_enabled else "")
+            + "😴 *Snooze:* reply *10 mins*, *later*, *tonight* or *tomorrow morning* to a reminder.\n"
+            + "📷 *Photos:* send a timetable, appointment card, invitation or poster and I set the reminders.\n"
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
               "sticky note. If it mentions a date or time, I set the reminder for you too.\n"
             + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English, Twi or both; "
-              "I type them out, translate any Twi into English, and give you a PDF or Word document.\n\n"
+              "I type them out, translate any Twi into English, and give you a PDF or Word document, plus "
+              "🧠 *study notes* (summary, key points, practice questions, flashcards).\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
               "*download notes* · *notes from Monday 7 December* · *delete note 3* · *done* · "
               "*cancel 3* · *status* · *transcribe* · *transcripts* · "

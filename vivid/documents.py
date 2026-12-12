@@ -25,6 +25,26 @@ def _sections(text: str, translation: str | None, language: str) -> list[tuple[s
     return [("Transcript (English)" if language == "en" else "Transcript", text)]
 
 
+def _study_sections(study: dict | None) -> list[tuple[str, list[str]]]:
+    """Study notes as (heading, lines), shown before the transcript."""
+    if not study:
+        return []
+    qs = study.get("questions") or []
+    return [
+        ("Summary", [study.get("summary", "")]),
+        ("Key points", [f"•  {p}" for p in study.get("key_points") or []]),
+        ("Practice questions", [f"{i}. {q['question']}" for i, q in enumerate(qs, 1)]),
+        ("Answers", [f"{i}. {q['answer']}" for i, q in enumerate(qs, 1)]),
+        ("Flashcards", [f"{c['front']}  →  {c['back']}" for c in study.get("flashcards") or []]),
+    ]
+
+
+def _all_sections(text, translation, language, study) -> list[tuple[str, list[str]]]:
+    transcript = [(h, [p.strip() for p in body.split("\n") if p.strip()])
+                  for h, body in _sections(text, translation, language)]
+    return [(h, lines) for h, lines in _study_sections(study) if any(lines)] + transcript
+
+
 def _language_label(language: str, translation: str | None) -> str:
     if translation:
         return "Twi and English, translated into English" if language == "mixed" else "Twi, translated into English"
@@ -32,7 +52,7 @@ def _language_label(language: str, translation: str | None) -> str:
 
 
 def transcript_pdf(title: str, created_at: datetime, language: str, text: str,
-                   translation: str | None = None, number: int | None = None) -> bytes:
+                   translation: str | None = None, number: int | None = None, study: dict | None = None) -> bytes:
     pdf = FPDF(format="A4")
     pdf.set_margins(20, 18, 20)
     pdf.set_auto_page_break(True, margin=18)
@@ -62,7 +82,7 @@ def transcript_pdf(title: str, created_at: datetime, language: str, text: str,
     pdf.set_text_color(*MUTED)
     lang = _language_label(language, translation)
     pdf.cell(0, 6, f"Recorded {when_text(created_at)}  ·  {lang}", new_x="LMARGIN", new_y="NEXT")
-    for heading, body in _sections(text, translation, language):
+    for heading, lines in _all_sections(text, translation, language, study):
         pdf.ln(5)
         pdf.set_draw_color(230, 220, 235)
         pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
@@ -73,14 +93,14 @@ def transcript_pdf(title: str, created_at: datetime, language: str, text: str,
         pdf.ln(1)
         pdf.set_font("DejaVu", "", 11.5)
         pdf.set_text_color(30, 30, 35)
-        for paragraph in [p.strip() for p in body.split("\n") if p.strip()]:
+        for paragraph in lines:
             pdf.multi_cell(0, 6.2, paragraph, new_x="LMARGIN", new_y="NEXT")
             pdf.ln(2)
     return bytes(pdf.output())
 
 
 def transcript_docx(title: str, created_at: datetime, language: str, text: str,
-                    translation: str | None = None, number: int | None = None) -> bytes:
+                    translation: str | None = None, number: int | None = None, study: dict | None = None) -> bytes:
     doc = Document()
     style = doc.styles["Normal"]
     style.font.name = "Calibri"
@@ -95,9 +115,9 @@ def transcript_docx(title: str, created_at: datetime, language: str, text: str,
     lang = _language_label(language, translation)
     meta = doc.add_paragraph().add_run(f"Recorded {when_text(created_at)}  ·  {lang}")
     meta.font.size, meta.font.color.rgb = Pt(9.5), RGBColor(*MUTED)
-    for heading, body in _sections(text, translation, language):
+    for heading, lines in _all_sections(text, translation, language, study):
         doc.add_heading(heading, level=1)
-        for paragraph in [p.strip() for p in body.split("\n") if p.strip()]:
+        for paragraph in lines:
             doc.add_paragraph(paragraph)
     out = io.BytesIO()
     doc.save(out)

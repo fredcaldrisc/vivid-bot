@@ -71,6 +71,63 @@ stay as they are. Reply with the English translation only, no notes."""
 TRANSLATE_CHUNK_CHARS = 6000
 
 
+STUDY_SYSTEM = """You turn the transcript of a lecture, class, meeting or talk into study notes for a student
+in Ghana. Write in clear, simple English. Use only what the transcript says; do not invent facts.
+
+Return:
+- summary: 3 to 6 sentences on what it covered.
+- key_points: the 5 to 10 most important points, one short sentence each.
+- questions: 5 practice questions (exam style) with short model answers.
+- flashcards: 8 to 12 cards, each a short front (term or question) and back (definition or answer)."""
+
+
+class QA(BaseModel):
+    question: str
+    answer: str
+
+
+class Flashcard(BaseModel):
+    front: str
+    back: str
+
+
+class StudyNotes(BaseModel):
+    summary: str
+    key_points: list[str]
+    questions: list[QA]
+    flashcards: list[Flashcard]
+
+
+PHOTO_SYSTEM = """You are VIVID, a WhatsApp reminder assistant in Ghana. The user sent a photo or file: a lecture
+or exam timetable, hospital appointment card, wedding or funeral invitation, event poster, bill, school
+calendar, prescription, or similar. Find every dated or timed item the user would want to be reminded of.
+
+For each item give:
+- title: 2 to 6 words, e.g. "Data Structures lecture", "Eye clinic review", "Kofi & Ama's wedding".
+- event_local: when it happens, "YYYY-MM-DDTHH:MM" local time, resolved against the current local time you
+  are given. For a weekly timetable, use the next time that class happens. If only a date is known, use 09:00.
+- remind_local: when to remind them, "YYYY-MM-DDTHH:MM": 30 minutes before a class, lecture or regular
+  medicine; 1 hour before an appointment or meeting; for a wedding, funeral, exam or event that needs
+  preparation, the evening before at 19:00. Never in the past.
+- repeat: "weekly" for classes on a weekly timetable; "daily" for medicine taken every day; otherwise "none".
+- message: the reminder VIVID will send, starting "Time to", with the place and time if known, e.g.
+  "Time to go to your Data Structures lecture at LT 3 (8:00 AM)." One sentence, no emojis.
+Skip anything already in the past (unless it repeats). If nothing dated is found, return no items.
+Use the user's caption, if any, to know what they want (e.g. only one course, or only exams)."""
+
+
+class PhotoItem(BaseModel):
+    title: str
+    event_local: str
+    remind_local: str
+    repeat: Literal["none", "daily", "weekly", "monthly", "yearly"]
+    message: str
+
+
+class PhotoPlan(BaseModel):
+    items: list[PhotoItem]
+
+
 class Detection(BaseModel):
     language: Literal["en", "tw", "mixed"]
     title: str
@@ -104,11 +161,12 @@ class ReminderAI:
         self.fast_model = fast_model  # the quick jobs the person waits on: reading messages, wording reminders
         self.client = client or anthropic.Anthropic()
 
-    def _parse(self, system: str, user_content: str, schema: type[BaseModel]):
+    def _parse(self, system: str, user_content, schema: type[BaseModel], model: str | None = None,
+               max_tokens: int = 2000):
         try:
             response = self.client.messages.parse(
-                model=self.fast_model or self.model,
-                max_tokens=2000,
+                model=model or self.fast_model or self.model,
+                max_tokens=max_tokens,
                 system=system,
                 output_config={"effort": "low"},
                 messages=[{"role": "user", "content": user_content}],
@@ -140,6 +198,23 @@ class ReminderAI:
         found = self._parse(DETECT_SYSTEM, text[:4000], Detection)
         found.title = found.title.strip()[:80]
         return found
+
+    def read_photo(self, data: bytes, mime: str, caption: str, now_local: datetime) -> PhotoPlan:
+        """Dated items in a photo (or PDF) of a timetable, appointment card, invitation, poster..."""
+        import base64
+        encoded = base64.standard_b64encode(data).decode()
+        if mime == "application/pdf":
+            block = {"type": "document", "source": {"type": "base64", "media_type": mime, "data": encoded}}
+        else:
+            block = {"type": "image", "source": {"type": "base64", "media_type": mime, "data": encoded}}
+        note = (f"Current local time: {now_local.strftime('%A %Y-%m-%d %H:%M')} ({now_local.tzinfo})\n"
+                f"Caption from the user: {caption or '(none)'}")
+        return self._parse(PHOTO_SYSTEM, [block, {"type": "text", "text": note}], PhotoPlan,
+                           model=self.model, max_tokens=8000)
+
+    def study_notes(self, transcript: str) -> StudyNotes:
+        """Summary, key points, practice questions and flashcards (main model: quality matters here)."""
+        return self._parse(STUDY_SYSTEM, transcript, StudyNotes, model=self.model, max_tokens=8000)
 
     def translate_to_english(self, twi_text: str) -> str:
         """Translates a Twi transcript of any length, a few thousand characters at a time."""

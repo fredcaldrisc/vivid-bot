@@ -89,9 +89,11 @@ REMINDER_MIGRATIONS = {
     "sms_count": "INTEGER NOT NULL DEFAULT 0",   # SMS backups sent for this reminder
     "nudge_count": "INTEGER NOT NULL DEFAULT 0",   # extra WhatsApp repeats sent (until Done)
     "last_sent_at": "TEXT",                      # last time the reminder went out on WhatsApp
+    "repeat": "TEXT",                            # daily | weekdays | weekly | monthly | yearly (NULL: once)
 }
 USER_MIGRATIONS = {"plan": "TEXT"}               # standard | premium
 PAYMENT_MIGRATIONS = {"plan": "TEXT"}
+TRANSCRIPT_MIGRATIONS = {"study": "TEXT"}         # study notes (JSON): summary, key points, questions, flashcards
 DELIVERY_RANK = {"failed": 0, "sent": 1, "delivered": 2, "read": 3}
 
 
@@ -118,7 +120,7 @@ class Database:
         # Download links were tried briefly and removed; clear any that are still stored.
         self._conn.execute("DROP TABLE IF EXISTS download_links")
         for table, migrations in (("reminders", REMINDER_MIGRATIONS), ("users", USER_MIGRATIONS),
-                                  ("payments", PAYMENT_MIGRATIONS)):
+                                  ("payments", PAYMENT_MIGRATIONS), ("transcripts", TRANSCRIPT_MIGRATIONS)):
             existing = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}
             for column, kind in migrations.items():
                 if column not in existing:
@@ -318,6 +320,26 @@ class Database:
         )
         return cur.rowcount == 1
 
+    def snooze_reminder(self, phone: str, reminder_id: int, due: datetime) -> bool:
+        """Puts a reminder that already went off back in the queue for a new time."""
+        cur = self._exec(
+            "UPDATE reminders SET status = 'pending', due_at = ?, fired_at = NULL, sent_at = NULL, delivery = NULL,"
+            " nudge_count = 0, last_sent_at = NULL, sms_count = 0, outcome = NULL, outcome_at = NULL"
+            " WHERE id = ? AND phone = ? AND status != 'cancelled' AND fired_at IS NOT NULL"
+            " AND (outcome IS NULL OR outcome = 'missed')",
+            (iso(due), reminder_id, phone),
+        )
+        return cur.rowcount == 1
+
+    def latest_snoozable(self, phone: str) -> dict | None:
+        """The most recent reminder that went off and isn't Done (Missed ones can be snoozed too)."""
+        row = self._exec(
+            "SELECT * FROM reminders WHERE phone = ? AND fired_at IS NOT NULL AND status != 'cancelled'"
+            " AND (outcome IS NULL OR outcome = 'missed') ORDER BY fired_at DESC LIMIT 1",
+            (phone,),
+        ).fetchone()
+        return dict(row) if row else None
+
     def latest_open(self, phone: str) -> dict | None:
         row = self._exec(
             "SELECT * FROM reminders WHERE phone = ? AND fired_at IS NOT NULL AND outcome IS NULL"
@@ -386,6 +408,9 @@ class Database:
     def list_transcripts(self, phone: str, limit: int = 15) -> list[dict]:
         rows = self._exec("SELECT * FROM transcripts WHERE phone = ? ORDER BY id DESC LIMIT ?", (phone, limit))
         return [dict(r) for r in rows.fetchall()]
+
+    def set_transcript_study(self, transcript_id: int, study_json: str) -> None:
+        self._exec("UPDATE transcripts SET study = ? WHERE id = ?", (study_json, transcript_id))
 
     def delete_transcript(self, phone: str, transcript_id: int) -> bool:
         cur = self._exec("DELETE FROM transcripts WHERE id = ? AND phone = ?", (transcript_id, phone))

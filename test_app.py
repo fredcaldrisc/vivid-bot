@@ -1039,7 +1039,7 @@ def test_transcriber_english_with_pdf_and_word(env):
     shown = [m for m in wa.sent if m[0] == "text" and "Transcript #" in m[2]][-1][2]
     assert "Class on cells" in shown and "Today we study cells." in shown and "_English_" in shown
     assert bot.db.list_transcripts(PHONE)[0]["translation"] is None
-    assert [b[0] for b in wa.sent[-1][3]] == ["tx:pdf:1", "tx:docx:1"]
+    assert [b[0] for b in wa.sent[-1][3]] == ["tx:pdf:1", "tx:docx:1", "tx:study:1"]
     webhook(client, button_msg("tx:pdf:1"))
     assert wa.sent[-1][0] == "document" and wa.sent[-1][3].endswith(".pdf") and wa.pdfs
     webhook(client, button_msg("tx:docx:1"))
@@ -1227,3 +1227,112 @@ def test_quick_jobs_use_the_fast_model_and_translation_the_main_one():
     ai.understand("hi", datetime.now())
     ai.translate_to_english("Maakye")
     assert fake.models == ["claude-haiku-5-5", "claude-opus-5-5"]
+
+
+def test_parse_snooze_understands_natural_replies():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from vivid.snooze import parse_snooze
+    now = datetime(2026, 12, 12, 15, 20, tzinfo=ZoneInfo("Africa/Accra"))
+    at = lambda c: (r := parse_snooze(c, now)) and r.strftime("%d %H:%M")
+    assert at("snooze") == at("10 mins") == at("10mins") == "12 15:30"
+    assert at("Snooze 30") == at("half an hour") == "12 15:50"
+    assert at("1 hour") == at("later") == at("akyiri yi") == "12 16:20"
+    assert at("tonight") == "12 19:00" and at("tomorrow morning") == at("ɔkyena anɔpa") == "13 07:00"
+    assert at("tomorrow 8am") == at("tomorrow at 8 am") == "13 08:00"
+    for not_snooze in ("call mom later", "10", "ok", "meeting tomorrow morning", "list"):
+        assert at(not_snooze) is None, not_snooze
+
+
+def test_snooze_by_reply_and_button(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    create_reminder(client)
+    make_due(bot)
+    bot.fire_due()
+    assert [b[0] for b in wa.sent[-1][3]] == ["done:1", "snooze:10:1", "snooze:60:1"]
+    webhook(client, text_msg("10 mins"))
+    r = bot.db.get_reminder(1)
+    assert r["status"] == "pending" and r["fired_at"] is None and "Snoozed" in wa.last_text()
+    assert timedelta(minutes=9) < parse_iso(r["due_at"]) - utcnow() <= timedelta(minutes=10)
+    make_due(bot)
+    assert bot.fire_due() == 1          # goes off again
+    webhook(client, button_msg("snooze:60:1"))
+    r = bot.db.get_reminder(1)
+    assert timedelta(minutes=59) < parse_iso(r["due_at"]) - utcnow() <= timedelta(minutes=60)
+
+
+def test_repeating_reminder_books_the_next_one():
+    from datetime import datetime
+    from vivid.repeat import next_occurrence
+    jan31 = datetime(2027, 1, 31, 8, 0)
+    assert next_occurrence(jan31, "monthly") == datetime(2027, 2, 28, 8, 0)
+    assert next_occurrence(datetime(2026, 12, 11, 8, 0), "weekdays") == datetime(2026, 12, 14, 8, 0)  # Fri -> Mon
+    assert next_occurrence(jan31, "weekly") == datetime(2027, 2, 7, 8, 0)
+    assert next_occurrence(jan31, None) is None
+
+
+def test_photo_of_timetable_becomes_reminders(env):
+    from vivid.ai import PhotoItem, PhotoPlan
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    soon = bot.now_local() + timedelta(days=2)
+    seen = {}
+
+    def read_photo(data, mime, caption, now):
+        seen.update(data=data, caption=caption)
+        return PhotoPlan(items=[
+            PhotoItem(title="Data Structures lecture", event_local=soon.strftime("%Y-%m-%dT08:00"),
+                      remind_local=soon.strftime("%Y-%m-%dT07:30"), repeat="weekly",
+                      message="Time to go to your Data Structures lecture at LT 3 (8:00 AM)."),
+            PhotoItem(title="Eye clinic review", event_local=soon.strftime("%Y-%m-%dT10:00"),
+                      remind_local=soon.strftime("%Y-%m-%dT09:00"), repeat="none",
+                      message="Time to go for your eye clinic review (10:00 AM)."),
+            PhotoItem(title="Old event", event_local="2020-01-01T10:00", remind_local="2020-01-01T09:00",
+                      repeat="none", message="Too late."),
+        ])
+
+    bot.ai.read_photo = read_photo
+    webhook(client, {"from": PHONE, "id": "wamid.photo1", "type": "image",
+                     "image": {"id": "media-img", "mime_type": "image/jpeg", "caption": "my timetable"}})
+    assert seen["caption"] == "my timetable"
+    kind, _, text, buttons, _ = wa.sent[-1]
+    assert kind == "buttons" and "Found 2" in text and "every week" in text and "Old event" not in text
+    assert [b[0] for b in buttons] == ["ph:all", "ph:cancel"]
+    webhook(client, text_msg("1"))                          # only the lecture
+    [r] = bot.db.pending_reminders(PHONE)
+    assert r["task"] == "Data Structures lecture" and r["repeat"] == "weekly"
+    assert wa.sent[-1][0] == "image" and "1 reminder set" in wa.sent[-1][2]
+    # When it goes off, next week's is booked.
+    make_due(bot)
+    bot.fire_due()
+    [nxt] = bot.db.pending_reminders(PHONE)
+    assert nxt["repeat"] == "weekly" and parse_iso(nxt["due_at"]) > utcnow() + timedelta(days=6)
+
+
+def test_study_notes_for_a_transcript(env):
+    from vivid.ai import Flashcard, QA, StudyNotes
+    client, bot, wa = _transcriber_bot(env)
+    bot.extend_subscription(PHONE, plan="premium")
+    calls = []
+
+    def study(text):
+        calls.append(text)
+        return StudyNotes(summary="Cells are the basic unit of life.", key_points=["Cells have a membrane"],
+                          questions=[QA(question="What is a cell?", answer="The basic unit of life.")],
+                          flashcards=[Flashcard(front="Cell", back="Basic unit of life")])
+
+    bot.ai.study_notes = study
+    webhook(client, text_msg("transcribe"))
+    webhook(client, voice_msg())
+    webhook(client, button_msg("tx:study:1"))
+    shown = [m for m in wa.sent if m[0] == "text" and "Study notes" in m[2]][-1][2]
+    assert "Cells are the basic unit" in shown and "What is a cell?" in shown and "1 flashcards" in shown
+    webhook(client, text_msg("study notes transcript 1"))
+    assert len(calls) == 1                                   # made once, then kept
+    webhook(client, button_msg("tx:docx:1"))
+    import io
+    from docx import Document
+    doc = Document(io.BytesIO(wa.docx[-1]))
+    texts = [p.text for p in doc.paragraphs]
+    assert "Practice questions" in texts and any("Basic unit of life" in t for t in texts)

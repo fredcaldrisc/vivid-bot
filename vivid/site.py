@@ -68,10 +68,12 @@ FEATURES = [
     ("✨ Vivid descriptions", "Add the details that matter (who, where, why) so the reminder tells you exactly what to do."),
     ("👉 Nudges until Done", "VIVID keeps nudging you on WhatsApp until you tap Done, so nothing slips."),
     ("📌 Sticky notes", "Send anything you want to keep and VIVID saves it as a sticky note with the date and time. If it mentions a time, the reminder is set for you."),
+    ("📷 Photo to reminders", "Snap a lecture timetable, exam schedule, hospital appointment card, invitation or poster. VIVID finds every date and sets the reminders, weekly classes included."),
+    ("😴 Easy snooze", "Not now? Reply “10 mins”, “later”, “tonight” or “tomorrow morning”, or tap a button, and VIVID reminds you again."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
 SMS_FEATURE = ("📶 SMS backup (Premium)", "If WhatsApp can't reach your phone, VIVID texts you the reminder, up to 3 times.")
-TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings, interviews). VIVID types them out, hears any Twi and translates it into English, and gives you a PDF or Word document.")
+TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings, interviews). VIVID types them out, hears any Twi and translates it into English, and gives you a PDF or Word document, plus study notes: summary, key points, practice questions and flashcards.")
 
 TRANSCRIBER_SECTION = f"""<h2 id="transcriber">🎙️ The transcriber <span class="tag">Premium</span></h2>
 <p>Voice notes, lectures, meetings, interviews: short or long, {BOT_NAME} turns them into text you can keep.
@@ -170,6 +172,8 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>done</h3><p>Mark the reminder you just got as done.</p></li>
   <li class="card"><h3>cancel 3</h3><p>Cancel upcoming reminder number 3.</p></li>
   <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
+  <li class="card"><h3>10 mins · later · tomorrow morning</h3><p>Snooze the reminder you just got.</p></li>
+  <li class="card"><h3>📷 a photo</h3><p>Send a timetable, appointment card or invitation and VIVID sets the reminders.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>
