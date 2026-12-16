@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from . import BOT_NAME, PRODUCT_NAME
@@ -162,7 +163,7 @@ class VividBot:
         template_name: str = "vivid_reminder",
         template_lang: str = "en",
         plans: dict | None = None,
-        sms_schedule_minutes: tuple = (5, 15, 30),
+        sms_schedule_minutes: tuple = (5, 15, 30, 60, 90),
         nudge_first_minutes: int = 10,
         nudge_interval_minutes: int = 5,
         nudge_max_repeats: int = 6,
@@ -173,6 +174,9 @@ class VividBot:
         english_asr: OpenAITranscriber | None = None,
         referral_days: int = 7,
         morning_template: str = "",
+        sms_every_minutes: int = 10,
+        whatsapp_groups: bool = False,
+        group_template: str = "",
     ):
         self.db = db
         self.wa = whatsapp
@@ -184,7 +188,7 @@ class VividBot:
         self.audio_dir = Path(audio_dir)
         self.template_name = template_name
         self.template_lang = template_lang
-        self.plans = plans or build_plans(3000, 7000, 20, 30, 3)
+        self.plans = plans or build_plans(3000, 7000, 20, 30)
         self.sms_schedule = [timedelta(minutes=m) for m in sms_schedule_minutes] or [timedelta(minutes=5)]
         self.nudge_first = timedelta(minutes=nudge_first_minutes)
         self.nudge_interval = timedelta(minutes=nudge_interval_minutes)
@@ -195,6 +199,9 @@ class VividBot:
         self.trial_days = trial_days
         self.referral_days = referral_days
         self.morning_template = morning_template
+        self.sms_every = timedelta(minutes=max(1, sms_every_minutes))
+        self.whatsapp_groups = whatsapp_groups
+        self.group_template = group_template
         self.english_asr = english_asr or OpenAITranscriber("")
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="vivid-work")  # pictures in parallel
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
@@ -210,7 +217,17 @@ class VividBot:
                     except Exception:
                         log.exception("Failed to handle status %s", status.get("id"))
                 names = {c.get("wa_id"): c.get("profile", {}).get("name") for c in value.get("contacts", [])}
+                for event in value.get("groups", []):
+                    try:
+                        self._handle_group_event(event)
+                    except Exception:
+                        log.exception("Failed to handle group event %s", event.get("type"))
                 for message in value.get("messages", []):
+                    if message.get("group_id"):
+                        # People talking in a group: never answer. It only opens the group's 24h window.
+                        if group := self.db.wa_group(message["group_id"]):
+                            self.db.update_group(group["code"], window_at=iso(utcnow()))
+                        continue
                     try:
                         self.handle_message(message, names.get(message.get("from")))
                     except Exception:
@@ -219,7 +236,7 @@ class VividBot:
     def handle_status(self, status: dict) -> None:
         """WhatsApp tells us when a message reached the phone (delivered) or was read."""
         reminder = self.db.record_delivery(status.get("id", ""), status.get("status", ""))
-        if reminder and status.get("status") == "failed":
+        if reminder and status.get("status") == "failed" and not reminder.get("group_id"):
             log.warning("WhatsApp delivery failed for reminder %s: %s", reminder["id"], status.get("errors"))
             self._send_sms(reminder)
 
@@ -357,7 +374,7 @@ class VividBot:
             upsell = ""
             if plan.key == STANDARD and self.premium_enabled:
                 premium = self.plans[PREMIUM]
-                upsell = (f"\n\nWant {premium.days} days instead of {plan.days}, plus SMS backup when WhatsApp "
+                upsell = (f"\n\nWant {premium.days} days instead of {plan.days}, plus unlimited SMS backup when WhatsApp "
                           f"can't reach you? Reply *premium* to upgrade ({premium.price_text} for {premium.days} days).")
             self.say(phone, f"✅ Your *{plan.name}* subscription is active until {fmt_time(until)}.{upsell}")
             return
@@ -398,6 +415,12 @@ class VividBot:
             return
         if match := DELETE_GROUP_RE.match(command):
             name = match.group(1).strip()
+            group = self.db.group_invite(phone, name)
+            if group and group.get("wa_group_id"):
+                try:
+                    self.wa.delete_group(group["wa_group_id"])
+                except Exception:
+                    log.warning("Could not delete the WhatsApp group", exc_info=True)
             self.say(phone, f"🗑️ Group *{name}* deleted." if self.db.delete_group(phone, name)
                      else "I couldn't find that group. Send *groups* to see yours.")
             return
@@ -1201,7 +1224,7 @@ class VividBot:
 
     # ----------------------------------------------------------------- outbound
     def tick(self) -> int:
-        """One scheduler pass: fire due reminders, repeat unanswered ones (nudge), send Premium SMS
+        """One scheduler pass: fire due reminders, repeat unanswered ones (nudge), send SMS
         backups for undelivered ones, and mark old ones Missed."""
         fired = self.fire_due()
         self.send_nudges()
@@ -1239,6 +1262,15 @@ class VividBot:
 
     def _fire(self, r: dict) -> None:
         self._book_next(r)
+        if r.get("group_id"):
+            try:
+                self._post_in_group(r)
+                return
+            except Exception:
+                # Never lose it: the organiser gets it privately, with a one-tap link to post it.
+                log.exception("Could not post reminder %s in its group", r["id"])
+                group = self.db.wa_group(r["group_id"]) or {}
+                r = self.db.group_to_share(r["id"], group.get("label") or "your group")
         try:
             wamid, status = self._send_out(r)
             self.db.set_reminder_status(r["id"], status)
@@ -1255,7 +1287,7 @@ class VividBot:
         if nxt is None:
             return
         keep = ("phone", "task", "who", "casual_text", "vivid_kind", "vivid_text", "reminder_text", "audio_path",
-                "audio_mime", "repeat", "from_phone")
+                "audio_mime", "repeat", "from_phone", "group_id", "share_group")
         self.db.add_reminder(**{k: r.get(k) for k in keep}, due_at=iso(nxt))
 
     def _deliver(self, r: dict, again: bool = False) -> str | None:
@@ -1276,7 +1308,10 @@ class VividBot:
             wamid = self.wa.send_audio(r["phone"], media_id)
             self.wa.send_buttons(r["phone"], f"📝 {r['task']}", done, image_id=calendar_id)
             return wamid
-        return self.wa.send_buttons(r["phone"], f"{heading}\n\n{r['reminder_text']}", done, image_id=calendar_id)
+        text = f"{heading}\n\n{r['reminder_text']}"
+        if r.get("share_group"):
+            text += f"\n\n📢 Tap to post it in *{r['share_group']}*:\n{self._share_link(r['task'])}"
+        return self.wa.send_buttons(r["phone"], text, done, image_id=calendar_id)
 
     def _deliver_awaiting(self, phone: str, voice_only: bool = True) -> bool:
         pending = [r for r in self.db.awaiting_play(phone) if not voice_only or r["vivid_kind"] == "voice"]
@@ -1309,19 +1344,30 @@ class VividBot:
                     log.exception("Could not repeat reminder %s", r["id"])
         return count
 
-    def _sms_allowance(self, phone: str) -> int:
-        user = self.db.get_user(phone) or {"phone": phone}
-        return min(self.plans[self.plan_of(user)].sms_backups, len(self.sms_schedule))
+    def _sms_allowance(self, r: dict) -> int | None:
+        """SMS backups for this reminder (None = no limit), from the plan of whoever set it."""
+        payer = r.get("from_phone") or r["phone"]
+        return self.plans[self.plan_of(self.db.get_user(payer) or {"phone": payer})].sms_backups
+
+    def _sms_wait(self, sent: int, allowed: int | None) -> timedelta:
+        """How long after the reminder time the next SMS goes out, when `sent` have gone already."""
+        if allowed is None:
+            return self.sms_schedule[0] + sent * self.sms_every
+        if sent < len(self.sms_schedule):
+            return self.sms_schedule[sent]
+        return self.sms_schedule[-1] + (sent - len(self.sms_schedule) + 1) * self.sms_every
 
     def send_sms_fallbacks(self) -> int:
-        """Premium: SMS reminders WhatsApp hasn't delivered, on the SMS schedule (e.g. 5, 15, 30 min)."""
+        """SMS reminders WhatsApp hasn't delivered: up to 5 on Standard (5, 15, 30, 60, 90 min); on Premium
+        one every 10 minutes until WhatsApp delivers it, it's Done, or it's marked Missed."""
         now, count = utcnow(), 0
-        for r in self.db.undelivered_open(len(self.sms_schedule)):
+        for r in self.db.undelivered_open():
             sent = r.get("sms_count") or 0
-            if sent >= self._sms_allowance(r["phone"]):
+            allowed = self._sms_allowance(r)
+            if allowed is not None and sent >= allowed:
                 continue
             immediate = sent == 0 and r.get("delivery") == "failed"
-            if not immediate and now - parse_iso(r["fired_at"]) < self.sms_schedule[sent]:
+            if not immediate and now - parse_iso(r["fired_at"]) < self._sms_wait(sent, allowed):
                 continue
             count += self._send_sms(r)
         return count
@@ -1330,16 +1376,18 @@ class VividBot:
         if not r or not self.sms.enabled:
             return False
         sent = r.get("sms_count") or 0
-        allowed = self._sms_allowance(r["phone"])
-        if sent >= allowed or not self.db.claim_sms(r["id"], sent):
+        allowed = self._sms_allowance(r)
+        if (allowed is not None and sent >= allowed) or not self.db.claim_sms(r["id"], sent):
             return False
-        text = f"{BOT_NAME}: {r['reminder_text']}"
+        # No emoji or *bold* marks: emoji make each SMS cost more, and SMS can't show bold.
+        plain = "".join(c for c in r["reminder_text"] if ord(c) < 0x2600).replace("*", "").strip()
+        text = f"{BOT_NAME}: {plain}"
         if r["vivid_kind"] == "voice":
             text += " (Your voice note is waiting on WhatsApp.)"
         if sent:
-            text += f" [reminder {sent + 1} of {allowed}]"
+            text += f" [reminder {sent + 1}{f' of {allowed}' if allowed else ''}]"
         if self.sms.send(r["phone"], text):
-            log.info("SMS backup %s/%s sent for reminder %s", sent + 1, allowed, r["id"])
+            log.info("SMS backup %s/%s sent for reminder %s", sent + 1, allowed or "unlimited", r["id"])
             return True
         self.db.release_sms(r["id"])  # try again on the next tick
         return False
@@ -1411,7 +1459,7 @@ class VividBot:
     def _premium_line(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
         more = f" for {pre.days - std.days} more days" if pre.days > std.days else ""
-        return (f"Everything in {std.name}{more} + SMS backup (up to {pre.sms_backups}x) when WhatsApp can't reach you "
+        return (f"Everything in {std.name}{more} + {pre.sms_text} when WhatsApp can't reach you "
                 "+ 🎙️ Transcriber (English and Twi recordings to text, PDF and Word)")
 
     def _describe_premium(self, phone: str, subscribed: bool) -> None:
@@ -1427,18 +1475,19 @@ class VividBot:
         if not self.premium_enabled:
             return (
                 f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
-                "   Reminders on WhatsApp (text or voice, English or Twi), repeated until you tap Done\n\n"
+                "   Reminders on WhatsApp (text or voice, English or Twi), repeated until you tap Done\n"
+                f"   {std.sms_text} when WhatsApp can't reach you\n\n"
                 f"✨ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
                 f"   {self._premium_line()}\n\n"
                 f"Reply *1* to subscribe to {std.name} (mobile money or card)."
             )
         return (
             f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
-            "   Reminders on WhatsApp, repeated until you tap Done\n"
+            f"   Reminders on WhatsApp, repeated until you tap Done. {std.sms_text}\n"
             f"2️⃣ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
             f"   Everything in {std.name}"
             + (f" for {pre.days - std.days} more days" if pre.days > std.days else "")
-            + f" + SMS backup (up to {pre.sms_backups}x) when WhatsApp can't reach you\n\n"
+            + f" + {pre.sms_text} when WhatsApp can't reach you\n\n"
             "Reply *1* or *2* to get your payment link (mobile money or card)."
         )
 
@@ -1514,12 +1563,19 @@ class VividBot:
             who = (who[:m.start()] + who[m.end():]).strip()
         label = re.sub(r"^(?:the|my|our)\s+", "", who.strip(), flags=re.I).strip() or (number or "")
         group = None if number else self.db.group_invite(phone, label)
-        known = None if group else self.db.circle_member(phone, label, number or "")
-        if not (group or known or number):
+        # "remind Choir group to ...": one of their own WhatsApp groups, which VIVID isn't in.
+        own_group = None
+        if not number and not group and (m := re.match(r"^(.+?)\s+(?:whats\s?app\s+)?group$", label, re.I)):
+            label = m.group(1).strip()
+            group = self.db.group_invite(phone, label)
+            own_group = None if group else label
+        known = None if group or own_group else self.db.circle_member(phone, label, number or "")
+        if not (group or own_group or known or number):
             if len(label.split()) > 3:
                 return False      # e.g. "remind the whole office about..." without a number: treat normally
             self.say(phone, f"📱 What's *{label}*'s WhatsApp number? Send it like this:\n"
-                            f"_remind {label} 0241234567 to {rest}_")
+                            f"_remind {label} 0241234567 to {rest}_\n\n"
+                            f"Is it a WhatsApp group? Send: _remind {label} group to {rest}_")
             return True
         if number == phone:
             return False
@@ -1548,6 +1604,17 @@ class VividBot:
                                         reminder_text=message, due_at=iso(due), repeat=repeat, from_phone=phone,
                                         status=status, invite_code=code)
 
+        if own_group or (group and group.get("wa_group_id")):
+            name = own_group or group["label"]
+            rid = self.db.add_reminder(
+                phone=phone, task=task, vivid_kind="text", vivid_text=None, due_at=iso(due), repeat=repeat,
+                reminder_text=f"Time to remind *{name}*: {task}.", share_group=own_group,
+                group_id=None if own_group else group["wa_group_id"])
+            how = ("I'll send it to you then, with a link that posts it in the group in one tap." if own_group
+                   else "I'll post it in the group.")
+            self.wa.send_buttons(phone, f"✅ *{name}* group\n📝 {task}\n🕐 {when}{again}\n\n{how}",
+                                 [(f"cancel:{rid}", "🗑️ Cancel")])
+            return True
         if group:
             members = self.db.group_members(phone, group["label"])
             for member in members:
@@ -1587,10 +1654,78 @@ class VividBot:
         if not group:
             code = self._new_code()
             self.db.add_invite(code, phone, "group", name)
+            if self.whatsapp_groups:
+                self.db.update_group(code, wa_state="creating")     # before asking: the webhook can be quick
+                try:
+                    request_id = self.wa.create_group(name, f"Reminders from {self._first_name(user)} on {BOT_NAME}")
+                    if request_id:
+                        self.db.update_group(code, request_id=request_id)
+                    self.say(phone, f"👥 Creating the WhatsApp group *{name}*… I'll send you its link in a moment.")
+                    return
+                except Exception:
+                    log.exception("Could not create a WhatsApp group; using a private list instead")
+                    self.db.update_group(code, wa_state=None)
             group = self.db.get_invite(code)
+        if group.get("invite_link"):
+            self.say(phone, f"👥 *{name}*: {group['invite_link']}")
+            return
         self.say(phone, f"👥 Group *{name}* is ready. Forward the next message to the members. Then send e.g. "
                         f"_remind {name} to come for rehearsal Saturday 4pm_")
         self.say(phone, self._group_invite_text(user, group))
+
+    def _handle_group_event(self, event: dict) -> None:
+        """Groups API webhooks: a group was created (or not), people joined or left."""
+        kind = event.get("type")
+        if kind == "group_create":
+            group = self.db.creating_group(event.get("request_id") or "", event.get("subject") or "")
+            if not group:
+                return
+            if event.get("errors") or not event.get("group_id") or not event.get("invite_link"):
+                log.warning("WhatsApp group not created: %s", event.get("errors"))
+                self.db.update_group(group["code"], wa_state=None)
+                self._new_group(group["owner"], self.db.get_user(group["owner"]) or {}, group["label"])
+                return
+            self.db.update_group(group["code"], wa_state="ready", wa_group_id=event["group_id"],
+                                 invite_link=event["invite_link"])
+            self._notify(group["owner"], f"👥 *{group['label']}* is ready: {event['invite_link']}\n"
+                                         "Share the link (WhatsApp allows up to 8 people). Then send e.g. "
+                                         f"_remind {group['label']} to come for rehearsal Saturday 4pm_")
+            return
+        group = self.db.wa_group(event.get("group_id") or "")
+        if not group:
+            return
+        if kind == "group_participants_add":
+            change = len(event.get("added_participants") or [])
+        elif kind == "group_participants_remove":
+            change = -len(event.get("removed_participants") or [])
+        else:
+            return
+        self.db.update_group(group["code"], wa_members=max(0, (group["wa_members"] or 0) + change))
+
+    def _post_in_group(self, r: dict) -> None:
+        """Posts a reminder in a WhatsApp group VIVID created. Groups can't have buttons, so it counts as
+        Done once posted. Outside the group's 24h window WhatsApp only takes an approved template."""
+        group = self.db.wa_group(r["group_id"])
+        if not group:
+            raise RuntimeError("the group no longer exists")
+        last = parse_iso(group.get("window_at"))
+        if last is not None and utcnow() - last < SERVICE_WINDOW:
+            wamid = self.wa.send_group_text(r["group_id"], f"⏰ *Reminder*\n\n{r['task']}")
+        elif self.group_template:
+            wamid = self.wa.send_group_template(r["group_id"], self.group_template, self.template_lang, r["task"])
+        else:
+            raise RuntimeError("the group's 24-hour window is closed and GROUP_TEMPLATE is not set")
+        self.db.set_reminder_status(r["id"], "sent")
+        self.db.link_message(wamid, r["id"])
+        self.db.set_outcome(r["phone"], r["id"], "done")
+
+    @staticmethod
+    def _share_link(task: str) -> str:
+        """A link that opens WhatsApp's "send to" list with the reminder typed in, ready for any group."""
+        text = task
+        while len(link := f"https://wa.me/?text={quote(f'⏰ *Reminder:* {text}')}") > 600:
+            text = text[:-10].rstrip(" …") + "…"
+        return link
 
     def _send_groups(self, phone: str) -> None:
         groups = self.db.groups_of(phone)
@@ -1598,7 +1733,8 @@ class VividBot:
             self.say(phone, "👥 No groups yet. Send e.g. *new group choir*, forward the link, then "
                             "_remind choir to rehearse Saturday 4pm_.")
             return
-        lines = ["👥 *Your groups*"] + [f"• *{g['label']}*: {g['members']} joined" for g in groups]
+        lines = ["👥 *Your groups*"] + [
+            f"• *{g['label']}*: {g['wa_members'] if g['wa_state'] == 'ready' else g['members']} joined" for g in groups]
         lines.append("\n_remind <group> to ..._ · _delete group <name>_")
         self.say(phone, "\n".join(lines))
 
@@ -1939,12 +2075,12 @@ class VividBot:
             "   _Remind me to call driver Kwame on Friday 1pm_\n"
             "2️⃣ I'll ask for the *vivid description* with all the details.\n"
             "3️⃣ At that time I send it to you on WhatsApp, and keep nudging you until you tap *✅ Done*.\n"
-            + ("   On Premium, if your phone is offline, I also text you by SMS (up to 3 times).\n"
-               if self.premium_enabled else "")
+            + "   If your phone is offline, I also text you by SMS.\n"
             + "🔁 *Repeats:* _every day at 8pm_, _every Monday_, _25th of every month_, _every year on 14 March_.\n"
             + "🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
               "hospital reviews, birthdays and more.\n"
-            + "👥 *Others:* _remind Kofi 0241234567 to pay rent Friday 6pm_, or *new group choir* for group reminders.\n"
+            + "👥 *Others:* _remind Kofi 0241234567 to pay rent Friday 6pm_.\n"
+            + "📢 *Your WhatsApp groups:* _remind Choir group to rehearse Saturday 4pm_, then post it with one tap.\n"
             + "🌅 *morning brief*: your day at 6am with a Bible verse or motivation.\n"
             + "🎁 *invite* friends for free days · *gift 0241234567* to buy VIVID for someone.\n"
             + "🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "

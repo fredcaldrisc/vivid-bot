@@ -10,6 +10,12 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_DIR / ".env")
 
 
+def _limit(name: str, default: str) -> int | None:
+    """A number, or None for "unlimited"."""
+    raw = os.environ.get(name, default).strip().lower()
+    return None if raw == "unlimited" else int(raw)
+
+
 def _secret(name: str) -> str:
     """Reads a token, forgiving common paste mistakes: spaces, line breaks, quotes, 'Bearer ',
     and invisible characters (zero-width spaces, byte-order marks) that copying from web pages adds."""
@@ -57,7 +63,7 @@ class Settings:
 
     # Subscriptions (Paystack, supports Ghana mobile money)
     paystack_secret: str = field(default_factory=lambda: _secret("PAYSTACK_SECRET_KEY"))
-    # Plans (pesewas: 3000 = GHS 30). Premium adds SMS backup.
+    # Plans (pesewas: 3000 = GHS 30).
     standard_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("STANDARD_PRICE_PESEWAS", "3000")))
     premium_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_PESEWAS", "7000")))
     standard_days: int = field(default_factory=lambda: int(os.environ.get("STANDARD_DAYS", "20")))
@@ -69,10 +75,17 @@ class Settings:
     referral_days: int = field(default_factory=lambda: int(os.environ.get("REFERRAL_DAYS", "7")))
     # Optional approved template for morning briefs to people outside WhatsApp's 24-hour window.
     morning_template: str = field(default_factory=lambda: os.environ.get("MORNING_TEMPLATE", ""))
-    premium_sms_backups: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_SMS_BACKUPS", "3")))
-    # Minutes after the reminder time at which each Premium SMS backup goes out (if still undelivered).
+    # SMS backups per reminder: a number, or "unlimited".
+    standard_sms_backups: int | None = field(default_factory=lambda: _limit("STANDARD_SMS_BACKUPS", "5"))
+    premium_sms_backups: int | None = field(default_factory=lambda: _limit("PREMIUM_SMS_BACKUPS", "unlimited"))
+    # Unlimited SMS: one every this many minutes until WhatsApp delivers, Done, or the reminder is Missed.
+    sms_every_minutes: int = field(default_factory=lambda: int(os.environ.get("SMS_EVERY_MINUTES", "10")))
+    # Real WhatsApp groups (Meta's Groups API): needs an Official Business Account. Off until approved.
+    whatsapp_groups: bool = field(default_factory=lambda: _bool("WHATSAPP_GROUPS", "false"))
+    group_template: str = field(default_factory=lambda: os.environ.get("GROUP_TEMPLATE", ""))
+    # Minutes after the reminder time at which each limited SMS backup goes out (if still undelivered).
     sms_schedule_minutes: tuple = field(default_factory=lambda: tuple(
-        int(x) for x in os.environ.get("SMS_SCHEDULE_MINUTES", "5,15,30").split(",") if x.strip()
+        int(x) for x in os.environ.get("SMS_SCHEDULE_MINUTES", "5,15,30,60,90").split(",") if x.strip()
     ))
     # Nudge: re-send a delivered reminder until Done, at most NUDGE_MAX_REPEATS extra times.
     # First nudge this many minutes after the reminder, then one every NUDGE_INTERVAL_MINUTES.
@@ -85,7 +98,8 @@ class Settings:
         from .plans import build_plans
 
         return build_plans(self.standard_price_pesewas, self.premium_price_pesewas,
-                           self.standard_days, self.premium_days, self.premium_sms_backups)
+                           self.standard_days, self.premium_days, self.premium_sms_backups,
+                           self.standard_sms_backups)
     public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", ""))
 
     # SMS fallback (Arkesel)

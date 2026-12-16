@@ -1,8 +1,9 @@
 """Vivid Reminders subscription plans.
 
-Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 20 days).
-Premium:  everything in Standard for longer (default GHS 70 for 30 days), plus SMS backup
-          (up to 3 per reminder) when WhatsApp can't reach your phone.
+Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 20 days), with
+          up to 5 SMS backups per reminder when WhatsApp can't reach your phone.
+Premium:  everything in Standard for longer (default GHS 70 for 30 days), unlimited SMS backup
+          and the transcriber.
 
 Prices are in pesewas (3000 = GHS 30) and come from settings, so they can be
 changed on Render without touching code.
@@ -20,7 +21,14 @@ class Plan:
     name: str
     price_pesewas: int
     days: int
-    sms_backups: int  # SMS sent per reminder when WhatsApp can't reach the phone
+    sms_backups: int | None  # SMS sent per reminder when WhatsApp can't reach the phone (None = no limit)
+
+    @property
+    def sms_text(self) -> str:
+        if self.sms_backups is None:
+            return "Unlimited SMS backup"
+        return "SMS backup once per reminder" if self.sms_backups == 1 else (
+            f"SMS backup up to {self.sms_backups} times per reminder")
 
     @property
     def price_text(self) -> str:
@@ -35,17 +43,17 @@ class Plan:
             "Keeps reminding you until you tap Done",
             "Done / Missed / Upcoming history",
         ]
-        if self.sms_backups:
-            times = "once" if self.sms_backups == 1 else f"up to {self.sms_backups} times"
-            items.insert(3, f"SMS backup {times} per reminder when WhatsApp can't reach you")
+        if self.sms_backups != 0:
+            items.insert(3, f"{self.sms_text} when WhatsApp can't reach you")
+        if self.key == PREMIUM:
             items.append("Transcriber: voice notes and recordings to text, any Twi translated into English, as PDF or Word")
         return items
 
 
 def build_plans(standard_pesewas: int, premium_pesewas: int, standard_days: int, premium_days: int,
-                premium_sms: int) -> dict[str, Plan]:
+                premium_sms: int | None = None, standard_sms: int | None = 5) -> dict[str, Plan]:
     return {
-        STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, 0),
+        STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, standard_sms),
         PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms),
     }
 

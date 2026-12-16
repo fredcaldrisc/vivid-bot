@@ -109,7 +109,13 @@ REMINDER_MIGRATIONS = {
     "repeat": "TEXT",                            # daily | weekdays | weekly | monthly | yearly (NULL: once)
     "from_phone": "TEXT",                        # set someone else up this reminder ("remind Kofi to...")
     "invite_code": "TEXT",                       # waiting for that person to accept this invite
+    "group_id": "TEXT",                          # post it in this WhatsApp group (Groups API)
+    "share_group": "TEXT",                       # name of their own group: they post it with one tap
 }
+INVITE_MIGRATIONS = {"wa_state": "TEXT",         # real WhatsApp group: creating | ready | NULL (private list)
+                     "request_id": "TEXT", "wa_group_id": "TEXT", "invite_link": "TEXT",
+                     "window_at": "TEXT",        # last message from anyone in the group (24h window)
+                     "wa_members": "INTEGER NOT NULL DEFAULT 0"}
 USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium
                    "theme": "TEXT",              # sticky-note theme key (vivid/themes.py)
                    "personality": "TEXT",        # None (friendly) | "auntie"
@@ -147,7 +153,7 @@ class Database:
         self._conn.executescript(SCHEMA)
         # Download links were tried briefly and removed; clear any that are still stored.
         self._conn.execute("DROP TABLE IF EXISTS download_links")
-        for table, migrations in (("reminders", REMINDER_MIGRATIONS), ("users", USER_MIGRATIONS),
+        for table, migrations in (("invites", INVITE_MIGRATIONS), ("reminders", REMINDER_MIGRATIONS), ("users", USER_MIGRATIONS),
                                   ("payments", PAYMENT_MIGRATIONS), ("transcripts", TRANSCRIPT_MIGRATIONS)):
             existing = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}
             for column, kind in migrations.items():
@@ -316,14 +322,12 @@ class Database:
                 self._conn.execute("UPDATE reminders SET delivery = ? WHERE id = ?", (status, row["id"]))
             return self.get_reminder(row["id"])
 
-    def undelivered_open(self, max_sms: int) -> list[dict]:
-        """Fired, not yet Done/Missed reminders that WhatsApp hasn't delivered to the phone,
-        and that still have SMS backups left."""
+    def undelivered_open(self) -> list[dict]:
+        """Fired, not yet Done/Missed reminders that WhatsApp hasn't delivered to the phone."""
         rows = self._exec(
             "SELECT * FROM reminders WHERE fired_at IS NOT NULL AND outcome IS NULL"
-            " AND status IN ('sent', 'awaiting_play', 'failed') AND sms_count < ?"
+            " AND status IN ('sent', 'awaiting_play', 'failed') AND group_id IS NULL"
             " AND COALESCE(delivery, 'none') NOT IN ('delivered', 'read')",
-            (max_sms,),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -519,6 +523,28 @@ class Database:
         row = self._exec("SELECT * FROM invites WHERE code = ?", (code.upper(),)).fetchone()
         return dict(row) if row else None
 
+    def update_group(self, code: str, **fields) -> None:
+        if not set(fields) <= set(INVITE_MIGRATIONS):
+            raise ValueError(fields)
+        sets = ", ".join(f"{f} = ?" for f in fields)
+        self._exec(f"UPDATE invites SET {sets} WHERE code = ?", (*fields.values(), code))
+
+    def creating_group(self, request_id: str, subject: str) -> dict | None:
+        """The group a "created" webhook is about: by request id, else by name if only one is waiting."""
+        rows = [dict(r) for r in self._exec("SELECT * FROM invites WHERE wa_state = 'creating'").fetchall()]
+        match = [r for r in rows if request_id and r["request_id"] == request_id]
+        match = match or [r for r in rows if not r["request_id"] and r["label"] == subject]
+        return match[0] if len(match) == 1 else None
+
+    def wa_group(self, group_id: str) -> dict | None:
+        row = self._exec("SELECT * FROM invites WHERE wa_group_id = ?", (group_id,)).fetchone()
+        return dict(row) if row else None
+
+    def group_to_share(self, reminder_id: int, name: str) -> dict:
+        """A group post that couldn't go out: the organiser posts it themselves instead."""
+        self._exec("UPDATE reminders SET group_id = NULL, share_group = ? WHERE id = ?", (name, reminder_id))
+        return self.get_reminder(reminder_id)
+
     def use_invite(self, code: str, phone: str) -> None:
         self._exec("UPDATE invites SET used_by = ? WHERE code = ?", (phone, code.upper()))
 
@@ -529,7 +555,7 @@ class Database:
 
     def groups_of(self, owner: str) -> list[dict]:
         rows = self._exec(
-            "SELECT i.label, i.code, (SELECT COUNT(*) FROM circle c WHERE c.owner = i.owner AND c.grp = i.label)"
+            "SELECT i.label, i.code, i.wa_state, i.wa_members, (SELECT COUNT(*) FROM circle c WHERE c.owner = i.owner AND c.grp = i.label)"
             " AS members FROM invites i WHERE i.owner = ? AND i.kind = 'group' ORDER BY i.label", (owner,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -539,6 +565,9 @@ class Database:
             return False
         self._exec("DELETE FROM circle WHERE owner = ? AND grp = ?", (owner, group["label"]))
         self._exec("DELETE FROM invites WHERE code = ?", (group["code"],))
+        if group.get("wa_group_id"):
+            self._exec("UPDATE reminders SET status = 'cancelled' WHERE group_id = ? AND status = 'pending'",
+                       (group["wa_group_id"],))
         return True
 
     def add_to_circle(self, owner: str, member: str, label: str, grp: str = "") -> None:

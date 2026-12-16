@@ -300,12 +300,19 @@ def test_sms_sent_when_whatsapp_not_delivered_in_time(env):
     assert len(wa.sms.sent) == 1      # next one waits for the schedule (15 min)
     age_fired(bot, 16)
     bot.tick()
-    assert len(wa.sms.sent) == 2 and "[reminder 2 of 3]" in wa.sms.sent[1][1]
-    age_fired(bot, 31)
+    assert len(wa.sms.sent) == 2 and "[reminder 2]" in wa.sms.sent[1][1]
+    for minutes in range(26, 120, 10):  # Premium: no limit, one every 10 minutes until it's Missed (2 h)
+        age_fired(bot, minutes)
+        bot.tick()
+    assert len(wa.sms.sent) == 12
+    age_fired(bot, 121)
     bot.tick()
-    age_fired(bot, 90)
     bot.tick()
-    assert len(wa.sms.sent) == 3      # Premium: at most 3 SMS per reminder
+    assert len(wa.sms.sent) <= 13
+    total = len(wa.sms.sent)
+    age_fired(bot, 200)
+    bot.tick()
+    assert len(wa.sms.sent) == total  # Missed: no more SMS
 
 
 def test_no_sms_when_whatsapp_delivered(env):
@@ -517,7 +524,7 @@ def test_website_pages_show_price_from_settings_and_whatsapp_link(tmp_path, monk
 
     pricing = client.get("/pricing").get_data(as_text=True)
     assert "GHS 25.50" in pricing and "GHS 75" in pricing and "for 14 days" in pricing and "wa.me/233201234567" in pricing
-    assert "SMS backup up to 3 times" in pricing
+    assert "SMS backup up to 5 times" in pricing and "Unlimited SMS backup" in pricing
     how = client.get("/how-it-works").get_data(as_text=True)
     assert "vivid description" in how and "SMS" in how and "Missed" in how
 
@@ -539,17 +546,26 @@ def test_logo_files_are_served(env):
     assert client.get("/logo-999.png").status_code == 404
 
 
-def test_standard_plan_gets_no_sms_backup(env):
+def test_standard_plan_gets_up_to_five_sms_backups(env):
     client, bot, wa = env
     bot.extend_subscription(PHONE)                      # Standard by default
     create_reminder(client)
     make_due(bot)
     wa.fail = True                                      # WhatsApp can't deliver at all
     bot.tick()
-    wa.fail = False
-    age_fired(bot, 60)
-    bot.tick()
-    assert wa.sms.sent == []
+    assert len(wa.sms.sent) == 1                        # the first goes out at once
+    for minutes in (16, 31, 61, 91, 100, 115):
+        age_fired(bot, minutes)
+        bot.tick()
+    assert len(wa.sms.sent) == 5 and "[reminder 5 of 5]" in wa.sms.sent[-1][1]
+
+
+def test_sms_for_someone_else_uses_the_setters_plan(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE, plan="premium")
+    bot.db.get_or_create_user(KOFI, "Kofi")
+    assert bot._sms_allowance({"phone": KOFI, "from_phone": PHONE}) is None
+    assert bot._sms_allowance({"phone": KOFI, "from_phone": None}) == 5
 
 
 def test_nudges_repeat_until_done(env):
@@ -1584,3 +1600,86 @@ def test_morning_brief(env):
     bot.now_local = lambda: real.replace(hour=14)
     webhook(client, text_msg("morning brief off"))
     assert bot.db.get_user(PHONE)["brief"] is None
+
+
+def test_reminder_for_an_existing_whatsapp_group_is_posted_with_one_tap(env):
+    from urllib.parse import unquote
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("remind Choir group to come for rehearsal at 4pm"))
+    assert "*Choir* group" in wa.sent[-1][2] and "one tap" in wa.sent[-1][2]
+    make_due(bot)
+    bot.fire_due()
+    text = wa.sent[-1][2]
+    assert wa.sent[-1][1] == PHONE and "Time to remind *Choir*" in text
+    link = text.split("https://wa.me/?text=")[1].split()[0]
+    assert "Reminder:* call mom" in unquote(link)
+    assert len(bot._share_link("ɔkyena anɔpa " * 100)) <= 600
+
+
+def group_event(client, value):
+    raw = json.dumps({"entry": [{"changes": [{"field": "group_lifecycle_update", "value": value}]}]}).encode()
+    sig = "sha256=" + hmac.new(b"app-secret", raw, hashlib.sha256).hexdigest()
+    return client.post("/webhook", data=raw, content_type="application/json", headers={"X-Hub-Signature-256": sig})
+
+
+def test_real_whatsapp_group_is_created_and_posted_in(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    bot.whatsapp_groups = True
+    posts = []
+    wa.create_group = lambda subject, description="": "req-1"
+    wa.send_group_text = lambda gid, text: posts.append(("text", gid, text)) or "wamid.group.1"
+    wa.send_group_template = lambda gid, name, lang, body: posts.append(("template", gid, body)) or "wamid.group.2"
+    webhook(client, text_msg("new group choir"))
+    assert "Creating the WhatsApp group" in wa.last_text()
+    group_event(client, {"groups": [{"type": "group_create", "request_id": "req-1", "group_id": "G1",
+                                     "subject": "choir", "invite_link": "https://chat.whatsapp.com/abc"}]})
+    assert "https://chat.whatsapp.com/abc" in wa.last_text()
+    group_event(client, {"groups": [{"type": "group_participants_add", "group_id": "G1",
+                                     "added_participants": [{"wa_id": KOFI}, {"user_id": "x"}]}]})
+    webhook(client, text_msg("groups"))
+    assert "*choir*: 2 joined" in wa.last_text()
+
+    # Someone chats in the group: VIVID stays quiet, even when the sender's number is hidden.
+    before = len(wa.sent)
+    group_event(client, {"messages": [{"id": "wamid.g", "group_id": "G1", "from_user_id": "x", "type": "text",
+                                       "text": {"body": "remind me to eat at 5pm"}}]})
+    assert len(wa.sent) == before
+
+    webhook(client, text_msg("remind choir to come for rehearsal at 4pm"))
+    assert "I'll post it in the group" in wa.sent[-1][2]
+    before = len(wa.sent)
+    make_due(bot)
+    bot.tick()
+    assert posts == [("text", "G1", "⏰ *Reminder*\n\ncall mom")]
+    assert len(wa.sent) == before and wa.sms.sent == []     # nothing private, no SMS, no nudges
+
+    # 24h window closed and no template: the organiser gets it with the one-tap link instead.
+    bot.db._exec("UPDATE invites SET window_at = NULL")
+    webhook(client, text_msg("remind choir to come for rehearsal at 4pm"))
+    make_due(bot)
+    bot.fire_due()
+    assert len(posts) == 1 and wa.sent[-1][1] == PHONE and "https://wa.me/?text=" in wa.sent[-1][2]
+
+    bot.group_template = "vivid_group"
+    webhook(client, text_msg("remind choir to come for rehearsal at 4pm"))
+    make_due(bot)
+    bot.fire_due()
+    assert posts[-1][0] == "template"
+
+
+def test_group_falls_back_to_private_list_when_meta_refuses(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    bot.whatsapp_groups = True
+
+    def refuse(subject, description=""):
+        raise RuntimeError("not an official business account")
+    wa.create_group = refuse
+    webhook(client, text_msg("new group choir"))
+    assert "Join *choir*" in wa.last_text()
+    wa.create_group = lambda subject, description="": "req-2"
+    webhook(client, text_msg("new group family"))
+    group_event(client, {"groups": [{"type": "group_create", "request_id": "req-2", "errors": [{"code": 1}]}]})
+    assert "Join *family*" in wa.last_text()

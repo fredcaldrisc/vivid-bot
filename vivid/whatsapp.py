@@ -97,6 +97,34 @@ class WhatsApp:
             },
         })
 
+    # ---- real WhatsApp groups (Groups API; needs an Official Business Account) ----
+    def create_group(self, subject: str, description: str = "") -> str:
+        """Asks Meta to create a group (max 8 people). The group id and invite link arrive later in a
+        group_lifecycle_update webhook; returns the request id that webhook repeats."""
+        resp = requests.post(
+            f"{self.base}/{self.phone_number_id}/groups",
+            json={"messaging_product": "whatsapp", "subject": subject[:128], "description": description[:2048]},
+            headers=self._auth, timeout=self.timeout,
+        )
+        if resp.status_code >= 400:
+            raise WhatsAppError(f"Creating the group failed ({resp.status_code}): {resp.text}")
+        return str(resp.json().get("request_id") or "")
+
+    def delete_group(self, group_id: str) -> None:
+        resp = requests.delete(f"{self.base}/{group_id}", headers=self._auth, timeout=self.timeout)
+        if resp.status_code >= 400:
+            raise WhatsAppError(f"Deleting the group failed ({resp.status_code}): {resp.text}")
+
+    def send_group_text(self, group_id: str, text: str) -> str | None:
+        return self._send({"recipient_type": "group", "to": group_id, "type": "text", "text": {"body": text[:4096]}})
+
+    def send_group_template(self, group_id: str, name: str, lang: str, body: str) -> str | None:
+        return self._send({
+            "recipient_type": "group", "to": group_id, "type": "template",
+            "template": {"name": name, "language": {"code": lang}, "components": [
+                {"type": "body", "parameters": [{"type": "text", "text": " ".join(body.split())[:1000]}]}]},
+        })
+
     def send_template(
         self, to: str, name: str, lang: str, body_params: list[str], button_payloads: list[str] = ()
     ) -> str | None:

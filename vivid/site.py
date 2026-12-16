@@ -71,7 +71,7 @@ FEATURES = [
     ("🔁 Repeating reminders", "“Every day at 8pm”, “every Monday”, “25th of every month”, “every year on 14 March”: set it once and VIVID keeps reminding."),
     ("🇬🇭 Ghana quick reminders", "ECG prepaid top-up, rent, school fees, DStv / GOtv, susu, hospital reviews, medicine, and birthdays with a ready-made message to send."),
     ("👥 Remind someone else", "“Remind Kofi to pay the rent on Friday 6pm.” Kofi accepts once, then gets the reminder on his own WhatsApp, and you hear when he's done it."),
-    ("📢 Group reminders", "Choir, class, family or team: create a group, share the join link, then one message reminds everyone."),
+    ("📢 Group reminders", "“Remind Choir group to rehearse Saturday 4pm.” At the right time VIVID hands you the message, and one tap posts it in any WhatsApp group you're in. Or make a VIVID group, and every member gets the reminder privately."),
     ("🌅 Morning brief", "At 6am: today's reminders plus a Bible verse or a line of motivation, to start the day right."),
     ("🎁 Invite & gift", "Get a free week for every friend who subscribes with your link, or buy VIVID as a gift for someone you care about."),
     ("🎨 Your colours", "Sticky notes in Kente, pastel or dark mode, or your university's colours: KNUST, UG, UCC, UEW, UDS, UMaT, UHAS, UENR, UPSA, ATU, KsTU and every other public university. Your name goes on every note."),
@@ -81,7 +81,7 @@ FEATURES = [
     ("😴 Easy snooze", "Not now? Reply “10 mins”, “later”, “tonight” or “tomorrow morning”, or tap a button, and VIVID reminds you again."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
-SMS_FEATURE = ("📶 SMS backup (Premium)", "If WhatsApp can't reach your phone, VIVID texts you the reminder, up to 3 times.")
+SMS_FEATURE = ("📶 SMS backup", "If WhatsApp can't reach your phone, VIVID texts you the reminder: up to 5 times on Standard, unlimited on Premium.")
 TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings, interviews). VIVID types them out, hears any Twi and translates it into English, and gives you a PDF or Word document, plus study notes: summary, key points, practice questions and flashcards.")
 
 TRANSCRIBER_SECTION = f"""<h2 id="transcriber">🎙️ The transcriber <span class="tag">Premium</span></h2>
@@ -106,7 +106,7 @@ translates it into English and keeps the original too.</p>
 def _plans_summary(plans: dict, premium_enabled: bool) -> str:
     std, pre = plans["standard"], plans["premium"]
     return (f"<b>{std.name}</b> {std.price_text} for {std.days} days, or <b>{pre.name}</b> "
-            f"{pre.price_text} for {pre.days} days with SMS backup and the transcriber")
+            f"{pre.price_text} for {pre.days} days with unlimited SMS backup and the transcriber")
 
 
 def _trial_text(trial_days: int) -> str:
@@ -160,7 +160,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
       You can answer by text or voice note.</li>
   <li><b>Get reminded, then tap Done.</b> At the right time {BOT_NAME} sends your reminder on WhatsApp
       (with your voice note, if you recorded one) and keeps <b>nudging</b> you until you tap <b>✅ Done</b>.
-      On Premium, if your phone is offline, it texts you by SMS (up to 3 times).
+      If your phone is offline, it texts you by SMS.
       Reminders you never mark become <b>Missed</b>.</li>
 </ol>
 
@@ -183,14 +183,14 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
   <li class="card"><h3>10 mins · later · tomorrow morning</h3><p>Snooze the reminder you just got.</p></li>
   <li class="card"><h3>📷 a photo</h3><p>Send a timetable, appointment card or invitation and VIVID sets the reminders.</p></li>
-  <li class="card"><h3>remind Kofi 024… to …</h3><p>Set a reminder for someone else. <em>new group choir</em> for groups.</p></li>
+  <li class="card"><h3>remind Kofi 024… to …</h3><p>Set a reminder for someone else. <em>remind Choir group to …</em> for your WhatsApp groups.</p></li>
   <li class="card"><h3>morning brief · invite · gift 024…</h3><p>Your 6am brief, free weeks for invites, and gifts.</p></li>
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
   <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
-  <li class="card"><h3>premium</h3><p>Upgrade to Premium for SMS backup and the transcriber.</p></li>
+  <li class="card"><h3>premium</h3><p>Upgrade to Premium for unlimited SMS backup and the transcriber.</p></li>
   <li class="card"><h3>help</h3><p>Show the menu again.</p></li>
   <li class="card"><h3>delete my data</h3><p>Erase everything {BOT_NAME} holds about you.</p></li>
 </ul>
