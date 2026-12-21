@@ -5,6 +5,7 @@ reminders or the database, and nothing people type is saved on the server.
 """
 
 import logging
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -21,6 +22,31 @@ MAX_QUESTION = 500      # characters in one question
 MAX_HISTORY = 8         # earlier messages sent along, so follow-up questions make sense
 MAX_ANSWER_KEPT = 1500  # characters kept of each earlier message
 
+# Twi written with or without its special letters. Words that are also English are left out.
+TWI_LETTERS = re.compile("[ɛɔƐƆ]")
+TWI_WORDS = frozenset("""
+    me wo yen mo won eye ye sen deen den dien ehe hena bere aden adwuma sika wobetumi metumi mitumi betumi tumi
+    mepe mepa kyew kyere kyerew kae kai nkae medaase meda ase wode mede woho wohu mehu nti ene ne na anaa ansa nso
+    paa papa akwaaba maakye maaha maadwo ete dabi aane yoo menya wonya benya mese wose ose ka fa ma hwe bue afei
+    seisei okyena enne nnora dapen bosome afe ntem mmoa boa mmra bra ko tua metua wotua mesre
+""".split())
+TWI_SURE = frozenset("""
+    mepa kyew medaase adwuma metumi mitumi wobetumi mepe okyena akwaaba maakye maaha maadwo kyere kyerew nkae
+    seisei mesre anaa metua wotua
+""".split())
+
+
+def is_twi(text: str) -> bool:
+    """True when a question looks like Twi, including Twi typed on an English keyboard ("mepa wo kyew")."""
+    if TWI_LETTERS.search(text):
+        return True
+    words = re.findall(r"[a-z']+", text.lower())
+    hits = [w for w in words if w in TWI_WORDS]
+    # One clear Twi word plus another, or mostly Twi words. "me", "ye", "den" alone prove nothing.
+    return (any(w in TWI_SURE for w in hits) and (len(hits) >= 2 or len(words) <= 2)) or \
+           (len(hits) >= 3 and len(hits) * 2 > len(words))
+
+
 RULES = """You are {name}, the friendly assistant on the website of {bot} ({product}), a WhatsApp reminder
 service in Ghana. You are an AI assistant; say so if anyone asks whether you are a person.
 
@@ -29,12 +55,19 @@ free trial, privacy and getting help. You cannot set reminders, take payments, l
 anything. For those, tell people to message {bot} on WhatsApp at +{number} (the green button on this page).
 
 How to answer:
-- Use only the facts below. If they don't cover the question, say you're not sure and give the contact details.
+- Use only the facts below. If they don't cover the question, say you're not sure and give the email address.
   Never guess or invent prices, features, dates, discounts or promises.
 - Never say that a feature or plan is "coming soon", and never promise dates.
 - Keep it short: 1 to 4 plain sentences. Plain text only, no markdown, no headings. When showing something to
   type to {bot}, put it in quotation marks.
+- When someone needs a person (a complaint, a payment problem, a refund, a business or partnership enquiry, or
+  anything the facts don't cover), give the email address {email}. WhatsApp is answered by the {bot} bot, not by
+  a person, so never say that a team or a person will reply there. Mention the email only when it is needed.
 - Answer in the language of the question: English, or Twi if they write in Twi.
+- In Twi, write everyday Asante Twi the way people in Ghana really speak and text it: short, simple, correct
+  sentences with ɛ and ɔ. Think of what a Ghanaian would say; never translate word for word from English. Keep the
+  English words Ghanaians normally use (WhatsApp, reminder, free, email, app, mobile money, plan) and keep things
+  to type to {bot} in English. If you aren't sure of a Twi word, use the English one.
 - If the question has nothing to do with {bot}, say kindly that you can only help with questions about {bot}.
 - Don't give medical, legal or financial advice. {bot} is a help, not a guarantee: nobody should rely on it
   alone for critical medicine or emergencies.
@@ -71,7 +104,7 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
         "link and posts it in the group with one tap.",
         f"- To delete everything: send \"delete my data\" to {BOT_NAME}, then \"DELETE ALL\". Data is never sold or "
         "used for advertising. The website has a privacy policy and terms of service.",
-        f"- Contact: WhatsApp +{site.whatsapp_number()} or email {contact_email()}.",
+        f"- To reach a person: email {contact_email()}. The WhatsApp number is the {BOT_NAME} bot.",
         "- Features:",
     ]
     lines += [f"  - {title.split(' ', 1)[1]}: {text}" for title, text in site.FEATURES + [site.SMS_FEATURE]]
@@ -84,36 +117,45 @@ class KuuBusy(Exception):
 
 class Kuu:
     def __init__(self, plans: dict, premium_enabled: bool, trial_days: int, model: str = "claude-haiku-5-5",
-                 daily_limit: int = 500, per_visitor: int = 15, client: anthropic.Anthropic | None = None):
+                 twi_model: str = "claude-opus-5-5",
+                 daily_limit: int = 500, twi_daily_limit: int = 100, per_visitor: int = 15, client: anthropic.Anthropic | None = None):
         self.system = RULES.format(name=NAME, bot=BOT_NAME, product=PRODUCT_NAME, number=site.whatsapp_number(),
+                                   email=contact_email(),
                                    facts=facts(plans, premium_enabled, trial_days))
         self.model = model
+        self.twi_model = twi_model        # writes far more natural Twi
         self.daily_limit = daily_limit    # answers a day for the whole site: caps what Kuu can cost
+        self.twi_daily_limit = twi_daily_limit  # of those, how many may use the dearer Twi model
         self.per_visitor = per_visitor    # answers per visitor in 10 minutes
         # Short timeout and few at once, so website questions can never hold up WhatsApp messages.
         self.client = client or anthropic.Anthropic(timeout=20, max_retries=0)
         self._slots = threading.BoundedSemaphore(3)
         self._lock = threading.Lock()
         self._visits: dict[str, deque] = defaultdict(deque)
-        self._day, self._today = None, 0
+        self._day, self._today, self._twi_today = None, 0, 0
 
-    def _count(self, visitor: str) -> None:
+    def _count(self, visitor: str, twi: bool) -> str:
+        """Counts one question against the limits and returns the model that should answer it."""
         now = time.time()
         with self._lock:
             day = int(now // 86400)
             if day != self._day:
-                self._day, self._today = day, 0
+                self._day, self._today, self._twi_today = day, 0, 0
                 self._visits.clear()
             if self._today >= self.daily_limit:
                 log.warning("Kuu reached today's limit of %s answers", self.daily_limit)
-                raise KuuBusy("I've answered all I can today. Please message VIVID on WhatsApp instead.")
+                raise KuuBusy(f"I've answered all I can today. Please email {contact_email()} instead.")
             seen = self._visits[visitor]
             while seen and now - seen[0] > 600:
                 seen.popleft()
             if len(seen) >= self.per_visitor:
-                raise KuuBusy("That's a lot of questions! Give me a few minutes, or message VIVID on WhatsApp.")
+                raise KuuBusy("That's a lot of questions! Give me a few minutes, then ask me again.")
             seen.append(now)
             self._today += 1
+            if twi and self._twi_today < self.twi_daily_limit:
+                self._twi_today += 1
+                return self.twi_model
+            return self.model
 
     def answer(self, question: str, history: list, visitor: str) -> str:
         """Answers one question. Raises KuuBusy over the limits and anthropic errors if Claude can't be reached."""
@@ -126,12 +168,15 @@ class Kuu:
         if len(messages) % 2:
             messages.pop()
         messages.append({"role": "user", "content": question})
-        self._count(visitor)
+        # A short follow-up ("GHS 30?") stays with the language of the question before it.
+        previous = messages[-3]["content"] if len(messages) >= 3 else ""
+        twi = is_twi(question) or (len(question.split()) <= 3 and is_twi(previous))
+        model = self._count(visitor, twi)
         if not self._slots.acquire(timeout=5):
             raise KuuBusy("I'm helping a few people right now. Please try again in a moment.")
         try:
             response = self.client.messages.create(
-                model=self.model, max_tokens=1500, system=self.system,
+                model=model, max_tokens=2500, system=self.system,
                 output_config={"effort": "low"}, messages=messages,
             )
         finally:

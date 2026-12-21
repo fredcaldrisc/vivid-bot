@@ -111,6 +111,7 @@ class Settings:
     # Kuu, the website's question-and-answer chatbot
     site_chat: bool = field(default_factory=lambda: _bool("SITE_CHAT", "true"))
     site_chat_daily_limit: int = field(default_factory=lambda: int(os.environ.get("SITE_CHAT_DAILY_LIMIT", "500")))
+    site_chat_twi_limit: int = field(default_factory=lambda: int(os.environ.get("SITE_CHAT_TWI_DAILY_LIMIT", "100")))
 
     # App
     admin_token: str = field(default_factory=lambda: os.environ.get("ADMIN_TOKEN", ""))

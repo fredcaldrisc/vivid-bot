@@ -1777,7 +1777,7 @@ def test_kuu_limits_and_failures(env):
     assert len(claude.calls) == 3
 
     down = kuu_site(env, FakeClaude(text=None)).post("/kuu/ask", json={"question": "Hi"})
-    assert down.status_code == 503 and "WhatsApp" in down.get_json()["answer"]
+    assert down.status_code == 503 and "vividreminders@gmail.com" in down.get_json()["answer"]
     refused = kuu_site(env, FakeClaude(text="", stop="refusal")).post("/kuu/ask", json={"question": "Hi"})
     assert refused.status_code == 200 and "questions about VIVID" in refused.get_json()["answer"]
 
@@ -1786,3 +1786,28 @@ def test_kuu_is_hidden_when_switched_off(env):
     client = create_app(Settings(run_scheduler=False, site_chat=False), bot=env[1], run_async=False).test_client()
     assert "Ask Kuu" not in client.get("/").get_data(as_text=True)
     assert client.post("/kuu/ask", json={"question": "Hi"}).status_code == 404
+
+
+def test_kuu_sends_twi_to_the_stronger_model(env):
+    from vivid.kuu import is_twi
+    for text in ("Ɛyɛ sɛn?", "Mepa wo kyew, eye sen?", "metumi de mobile money atua anaa", "Medaase", "maakye"):
+        assert is_twi(text), text
+    for text in ("How much is it?", "Can I remind someone else?", "Tell me more, ye?", "Can my den group use it?",
+                 "Remind me and ma", "me na", "Is the Ghana card needed to pay?", "bra shop reminders for me"):
+        assert not is_twi(text), text
+
+    claude = FakeClaude()
+    client = kuu_site(env, claude)
+    chat = [{"role": "user", "text": "Ɛyɛ sɛn?"}, {"role": "assistant", "text": "GHS 30"}]
+    client.post("/kuu/ask", json={"question": "How much is it?"})
+    client.post("/kuu/ask", json={"question": "Mepa wo kyew, eye sen?"})
+    client.post("/kuu/ask", json={"question": "GHS 30?", "history": chat})
+    client.post("/kuu/ask", json={"question": "Thanks, how do I start using it now?", "history": chat})
+    assert [c["model"] for c in claude.calls] == ["claude-haiku-5-5", "claude-opus-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+    system = claude.calls[0]["system"]
+    assert "give the email address vividreminders@gmail.com" in system and "not by\n  a person" in system
+
+    claude = FakeClaude()                       # past the Twi limit the fast model answers, nobody is refused
+    client = kuu_site(env, claude, twi_daily_limit=1)
+    assert [client.post("/kuu/ask", json={"question": "Medaase"}).status_code for _ in range(2)] == [200, 200]
+    assert [c["model"] for c in claude.calls] == ["claude-opus-5-5", "claude-haiku-5-5"]

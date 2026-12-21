@@ -62,7 +62,7 @@ HTML = """
     tips.hidden = true; input.value = ""; send.disabled = true;
     say("u", question);
     const wait = say("k", "Kuu is typing…");
-    let answer = "Sorry, I can't answer right now. Please message VIVID on WhatsApp instead.";
+    let answer = "Sorry, I can't answer right now. Please check your connection and try again.";
     try {
       const r = await fetch("/kuu/ask", { method: "POST", headers: { "Content-Type": "application/json" },
                                           body: JSON.stringify({ question, history: history.slice(-8) }) });

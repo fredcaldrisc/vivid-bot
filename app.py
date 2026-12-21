@@ -108,7 +108,8 @@ def build_kuu(settings: Settings) -> Kuu | None:
         return None
     return Kuu(settings.plans, settings.premium_enabled, settings.trial_days,
                model=settings.anthropic_fast_model or settings.anthropic_model,
-               daily_limit=settings.site_chat_daily_limit)
+               twi_model=settings.anthropic_model,
+               daily_limit=settings.site_chat_daily_limit, twi_daily_limit=settings.site_chat_twi_limit)
 
 
 def create_app(settings: Settings | None = None, bot: VividBot | None = None, run_async: bool = True,
@@ -183,7 +184,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             return jsonify(answer=str(exc)), 429
         except Exception as exc:
             log.error("Kuu could not answer: %s", type(exc).__name__)
-            return jsonify(answer="Sorry, I can't answer right now. Please message VIVID on WhatsApp instead."), 503
+            return jsonify(answer=f"Sorry, I can't answer right now. Please try again soon, or email {pages.contact_email()}."), 503
 
     @app.get("/qr.svg")
     def qr_svg():
