@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
         return send_from_directory(BRAND_DIR, f"vivid-icon-{size}.png", max_age=7 * 24 * 3600)
 
     @app.get("/vivid-emoji.svg")
-    @app.get("/welcome-lady.svg")
+    @app.get("/offeibea.svg")
     def artwork():
         return send_from_directory(BRAND_DIR, request.path.lstrip("/"), mimetype="image/svg+xml", max_age=24 * 3600)
 

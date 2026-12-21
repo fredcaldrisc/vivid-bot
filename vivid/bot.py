@@ -1444,7 +1444,7 @@ class VividBot:
         return True
 
     def _say_welcome(self, phone: str, text: str) -> None:
-        """The welcome picture (lady waving + VIVID emoji) with the text beneath it; just the text if it fails."""
+        """The welcome picture (Offeibea + VIVID emoji) with the text beneath it; just the text if it fails."""
         try:
             media_id, uploaded = getattr(self, "_welcome_media", (None, None))
             if not media_id or utcnow() - uploaded > timedelta(days=20):  # Meta keeps uploads for 30 days

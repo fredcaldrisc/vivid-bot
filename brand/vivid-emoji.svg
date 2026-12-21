@@ -1,18 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 470" role="img"><title>VIVID, a smiling alarm clock</title><defs><linearGradient id="vf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc21a"/>
-<stop offset=".38" stop-color="#ff7a1a"/><stop offset=".68" stop-color="#ff2d7a"/><stop offset="1" stop-color="#8b3dff"/></linearGradient>
-<linearGradient id="vb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ff"/><stop offset="1" stop-color="#1a6dff"/></linearGradient>
-<radialGradient id="vs" cx=".32" cy=".22" r=".55"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><g>
-<path d="M118 402 L84 450 M394 402 L428 450" stroke="#5b21b6" stroke-width="30" stroke-linecap="round"/>
-<rect x="244" y="42" width="24" height="44" rx="10" fill="#5b21b6"/><rect x="214" y="22" width="84" height="28" rx="14" fill="#5b21b6"/>
-<g transform="rotate(-36 122 104)"><path d="M54 116 a68 62 0 0 1 136 0 z" fill="url(#vb)"/><rect x="46" y="110" width="152" height="18" rx="9" fill="#0f4fc4"/></g>
-<g transform="rotate(36 390 104)"><path d="M322 116 a68 62 0 0 1 136 0 z" fill="url(#vb)"/><rect x="314" y="110" width="152" height="18" rx="9" fill="#0f4fc4"/></g>
-<circle cx="256" cy="268" r="186" fill="url(#vf)"/><circle cx="256" cy="268" r="186" fill="url(#vs)"/>
-<ellipse cx="190" cy="236" rx="27" ry="38" fill="#24103f"/><ellipse cx="322" cy="236" rx="27" ry="38" fill="#24103f"/>
-<circle cx="200" cy="221" r="11" fill="#fff"/><circle cx="332" cy="221" r="11" fill="#fff"/>
-<circle cx="182" cy="252" r="5" fill="#fff" opacity=".8"/><circle cx="314" cy="252" r="5" fill="#fff" opacity=".8"/>
-<path d="M160 180 q28 -24 58 -8 M294 172 q30 -16 58 8" fill="none" stroke="#24103f" stroke-width="12" stroke-linecap="round"/>
-<ellipse cx="138" cy="298" rx="30" ry="19" fill="#fff" opacity=".3"/><ellipse cx="374" cy="298" rx="30" ry="19" fill="#fff" opacity=".3"/>
-<path d="M170 304 Q256 330 342 304 Q334 400 256 400 Q178 400 170 304 Z" fill="#3b0f3f"/>
-<path d="M176 306 Q256 330 336 306 L333 326 Q256 350 179 326 Z" fill="#fff"/>
-<path d="M208 380 Q256 338 304 380 Q284 400 256 400 Q228 400 208 380 Z" fill="#ff5c8a"/>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 494" role="img"><title>VIVID, a smiling alarm clock</title><defs><linearGradient id="vf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffcf33"/><stop offset="0.36" stop-color="#ff7f1a"/><stop offset="0.68" stop-color="#ff2d7a"/><stop offset="1" stop-color="#7b2ff0"/></linearGradient><radialGradient id="vshade" cx="0.42" cy="0.36" r="0.66"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.62" stop-color="#2a0845" stop-opacity="0"/><stop offset="1" stop-color="#2a0845" stop-opacity="0.62"/></radialGradient><radialGradient id="bell" cx="0.35" cy="0.25" r="0.95"><stop offset="0" stop-color="#c9f6ff" stop-opacity="1"/><stop offset="0.35" stop-color="#22c3ff" stop-opacity="1"/><stop offset="1" stop-color="#0a3fae" stop-opacity="1"/></radialGradient><linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b98bff"/><stop offset="0.45" stop-color="#6d2bd9"/><stop offset="1" stop-color="#32107a"/></linearGradient><linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="rgba(255,255,255,.85)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></linearGradient><radialGradient id="eye" cx="0.5" cy="0.8" r="0.8"><stop offset="0" stop-color="#5a2f8f" stop-opacity="1"/><stop offset="0.6" stop-color="#24103f" stop-opacity="1"/><stop offset="1" stop-color="#12061f" stop-opacity="1"/></radialGradient><linearGradient id="mouth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22062a"/><stop offset="1" stop-color="#6d1038"/></linearGradient><radialGradient id="tongue" cx="0.5" cy="0.2" r="0.8"><stop offset="0" stop-color="#ff9ab8" stop-opacity="1"/><stop offset="1" stop-color="#f0356f" stop-opacity="1"/></radialGradient><filter id="b8" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="8"/></filter><filter id="b4" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter></defs><ellipse cx="256" cy="474" rx="170" ry="14" fill="#000" opacity=".45" filter="url(#b8)"/>
+<path d="M126 410 L92 458 M386 410 L420 458" stroke="url(#metal)" stroke-width="36" stroke-linecap="round"/>
+<rect x="242" y="44" width="28" height="50" rx="10" fill="url(#metal)"/><rect x="208" y="18" width="96" height="36" rx="18" fill="url(#metal)"/>
+<rect x="222" y="23" width="66" height="9" rx="4.5" fill="#fff" opacity=".5"/>
+<g transform="translate(124 116) rotate(-36)"><path d="M-72 0 a72 66 0 0 1 144 0 z" fill="url(#bell)"/><path d="M-46 -20 q12 -30 40 -34" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity=".75"/><rect x="-80" y="-7" width="160" height="22" rx="11" fill="url(#metal)"/></g><g transform="translate(388 116) rotate(36)"><path d="M-72 0 a72 66 0 0 1 144 0 z" fill="url(#bell)"/><path d="M-46 -20 q12 -30 40 -34" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" opacity=".75"/><rect x="-80" y="-7" width="160" height="22" rx="11" fill="url(#metal)"/></g>
+<circle cx="256" cy="272" r="190" fill="#4a1296"/><circle cx="256" cy="268" r="186" fill="url(#vf)"/><circle cx="256" cy="268" r="186" fill="url(#vshade)"/>
+<ellipse cx="222" cy="146" rx="112" ry="46" fill="url(#gloss)" transform="rotate(-14 222 146)"/>
+<path d="M398 356 A172 172 0 0 1 300 434" fill="none" stroke="#ff9ff0" stroke-width="9" stroke-linecap="round" opacity=".6" filter="url(#b4)"/>
+<ellipse cx="190" cy="246" rx="31" ry="43" fill="#8a1a3a" opacity=".35" filter="url(#b4)"/><ellipse cx="322" cy="246" rx="31" ry="43" fill="#8a1a3a" opacity=".35" filter="url(#b4)"/>
+<ellipse cx="190" cy="238" rx="29" ry="41" fill="url(#eye)"/><ellipse cx="322" cy="238" rx="29" ry="41" fill="url(#eye)"/>
+<ellipse cx="201" cy="220" rx="12" ry="14" fill="#fff"/><ellipse cx="333" cy="220" rx="12" ry="14" fill="#fff"/>
+<circle cx="180" cy="256" r="6" fill="#fff" opacity=".8"/><circle cx="312" cy="256" r="6" fill="#fff" opacity=".8"/>
+<path d="M156 182 q30 -25 60 -8 M296 174 q31 -17 60 8" fill="none" stroke="#24103f" stroke-width="13" stroke-linecap="round"/>
+<ellipse cx="136" cy="302" rx="30" ry="19" fill="#fff" opacity=".38" filter="url(#b4)"/><ellipse cx="376" cy="302" rx="30" ry="19" fill="#fff" opacity=".38" filter="url(#b4)"/>
+<path d="M168 304 Q256 331 344 304 Q336 406 256 406 Q176 406 168 304 Z" fill="url(#mouth)"/>
+<path d="M174 306 Q256 331 338 306 L334 329 Q256 354 178 329 Z" fill="#fff"/><path d="M178 326 L334 326 L334 329 Q256 354 178 329 Z" fill="#c9b8d8" opacity=".6"/>
+<path d="M206 386 Q256 338 306 386 Q286 406 256 406 Q226 406 206 386 Z" fill="url(#tongue)"/></svg>

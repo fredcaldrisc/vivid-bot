@@ -49,12 +49,16 @@ CSS = """
   h2 { font-size: 1.2rem; margin-top: 2rem; }
   .updated, .muted { color: var(--muted); }
   .hero { background: #000; color: #fff; text-align: center; padding: 32px 0 40px; }
-  .hero .welcome { display: flex; justify-content: center; align-items: flex-end; gap: 4%; margin-bottom: 20px; }
-  .hero .lady { width: min(42%, 270px); height: auto; }
-  .hero .welcome div { width: min(50%, 300px); }
-  .hero .emoji { width: 100%; height: auto; display: block; }
-  .hero .akwaaba { margin: 0 0 14px; padding: 6px 10px; border-radius: 18px 18px 18px 4px; background: #fff; color: #1d1d1f;
-                   font-size: clamp(1.15rem, 5vw, 1.7rem); font-weight: 800; }
+  .hero .welcome { display: flex; justify-content: space-between; align-items: flex-start; gap: 5%; margin: -12px 0 24px;
+                   border-bottom: 1px solid #2a2a31; }
+  .hero .welcome div { width: 48%; }
+  .hero .emoji { width: 100%; max-width: 270px; height: auto; display: block; }
+  .hero .lady { width: 47%; max-width: 330px; height: auto; display: block; }
+  .hero .says { position: relative; margin: 18px 0 0; padding: 12px 14px; border-radius: 18px; background: #fff; color: #1d1d1f;
+                text-align: left; line-height: 1.3; font-size: clamp(1rem, 4.4vw, 1.6rem); font-weight: 600; }
+  .hero .says b { color: #a3127a; }
+  .hero .says::after { content: ""; position: absolute; left: 100%; top: 16px; border: 9px solid transparent;
+                       border-left: 16px solid #fff; border-right: 0; }
   .hero h1 { font-size: 2rem; margin-top: 8px; }
   .hero p { color: #d6d6de; font-size: 1.1rem; max-width: 34em; margin: .5rem auto 1.25rem; }
   .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }

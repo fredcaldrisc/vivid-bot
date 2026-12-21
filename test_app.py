@@ -545,10 +545,11 @@ def test_logo_files_are_served(env):
         response.close()
     assert client.get("/logo-999.png").status_code == 404
     home = client.get("/").get_data(as_text=True)
-    for path in ("/vivid-emoji.svg", "/welcome-lady.svg"):
+    for path in ("/vivid-emoji.svg", "/offeibea.svg"):
         response = client.get(path)
         assert response.status_code == 200 and response.mimetype == "image/svg+xml" and f'src="{path}"' in home
         response.close()
+    assert "Hello, my name is <b>OFFEIBEA</b>" in home
 
 
 def test_welcome_is_plain_text_when_picture_fails(env, monkeypatch):
@@ -727,7 +728,7 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
     welcome, sample = wa.sent[-2], wa.sent[-1]
     assert "7-day free trial" in welcome[2] and "No payment needed" in welcome[2]
     assert "Sticky notes" in welcome[2] and "*notes*" in welcome[2]
-    assert welcome[0] == "image" and len(welcome[2]) <= 1024            # lady + VIVID emoji, text beneath
+    assert welcome[0] == "image" and len(welcome[2]) <= 1024            # Offeibea + VIVID emoji, text beneath
     assert sample[0] == "image" and "sample sticky note" in sample[2]   # picture of a sample note
     user = bot.db.get_user(PHONE)
     assert bot.is_subscribed(user) and bot.on_trial(user)
