@@ -125,8 +125,15 @@ USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium
                    "ref_rewarded": "INTEGER",    # 1 once the inviter got their free week
                    "gift_note": "TEXT",          # "Ama gifted you..." waiting to be shown
                    "brief": "TEXT",              # morning brief: bible | motivation | NULL
-                   "brief_date": "TEXT"}         # last day a morning brief went out
-PAYMENT_MIGRATIONS = {"plan": "TEXT", "gift_to": "TEXT"}
+                   "brief_date": "TEXT",         # last day a morning brief went out
+                   # Auto-renew by card (vivid/renewals.py); renew_auth is NULL when it's off
+                   "renew_auth": "TEXT",         # Paystack's code for the card (useless without the secret key)
+                   "renew_email": "TEXT", "renew_card": "TEXT",   # "Visa ending 4081"
+                   "renew_plan": "TEXT", "renew_terms": "TEXT",   # what they agreed to: "3000/30" pesewas/days
+                   "renew_notice": "TEXT",       # "<end date>|<when they were told>"
+                   "renew_ref": "TEXT",          # a charge whose result isn't known yet
+                   "renew_tries": "INTEGER", "renew_tried_at": "TEXT"}
+PAYMENT_MIGRATIONS = {"plan": "TEXT", "gift_to": "TEXT", "auto": "TEXT"}   # auto: start | renew | NULL
 TRANSCRIPT_MIGRATIONS = {"study": "TEXT"}         # study notes (JSON): summary, key points, questions, flashcards
 DELIVERY_RANK = {"failed": 0, "sent": 1, "delivered": 2, "read": 3}
 
@@ -498,16 +505,28 @@ class Database:
         return note
 
     # ---- payments ----
-    def add_payment(self, reference: str, phone: str, plan: str = "standard", gift_to: str | None = None) -> None:
+    def add_payment(self, reference: str, phone: str, plan: str = "standard", gift_to: str | None = None,
+                    auto: str | None = None) -> None:
         self._exec(
-            "INSERT OR IGNORE INTO payments (reference, phone, status, created_at, plan, gift_to)"
-            " VALUES (?, ?, 'initialized', ?, ?, ?)",
-            (reference, phone, iso(utcnow()), plan, gift_to),
+            "INSERT OR IGNORE INTO payments (reference, phone, status, created_at, plan, gift_to, auto)"
+            " VALUES (?, ?, 'initialized', ?, ?, ?, ?)",
+            (reference, phone, iso(utcnow()), plan, gift_to, auto),
         )
 
     def get_payment(self, reference: str) -> dict | None:
         row = self._exec("SELECT * FROM payments WHERE reference = ?", (reference,)).fetchone()
         return dict(row) if row else None
+
+    def set_renewal(self, phone: str, **fields) -> None:
+        if not all(f.startswith("renew_") and f in USER_MIGRATIONS for f in fields):
+            raise ValueError(fields)
+        self._exec(f"UPDATE users SET {', '.join(f + ' = ?' for f in fields)} WHERE phone = ?", (*fields.values(), phone))
+
+    def users_to_renew(self, ends_before: datetime, ended_after: datetime) -> list[dict]:
+        """Subscribers whose plan ends soon (or just ended), and anyone with a charge still unsettled."""
+        rows = self._exec("SELECT * FROM users WHERE renew_ref IS NOT NULL OR (plan IN ('standard', 'premium')"
+                          " AND subscribed_until < ? AND subscribed_until > ?)", (iso(ends_before), iso(ended_after)))
+        return [dict(r) for r in rows.fetchall()]
 
     def paid_count(self, phone: str) -> int:
         """Payments a number made for itself (gifts it bought for others don't count)."""

@@ -94,8 +94,12 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
         lines.append(f"- To subscribe: message {BOT_NAME} on WhatsApp and reply 1 for {std.name}. {std.name} is the "
                      f"plan people can buy at the moment; {pre.name} can't be bought right now.")
     lines += [
-        "- Payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no automatic "
-        "renewal and no contract: the plan simply ends unless the person pays again.",
+        "- Payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no "
+        "contract. When paying, people choose: \"Pay once\" (mobile money or card; the plan simply ends unless they pay "
+        "again) or \"Auto-renew\" (the same amount is taken from their card at the end of each period until they stop it).",
+        "- Auto-renew works with cards only, not mobile money, because mobile money must be approved on the phone each "
+        f"time. {BOT_NAME} messages people before every automatic payment. To stop it, send \"auto-renew off\" to {BOT_NAME}; "
+        "the plan then runs to its end date. To switch it on, send \"auto-renew on\".",
         f"- Getting started: message {BOT_NAME} on WhatsApp (+{site.whatsapp_number()}), say hi, then type or record a "
         "reminder such as \"Remind me to call mom at 6:30pm\". No app to install.",
         "- Useful things to send: \"list\", \"done\", \"cancel 3\", \"notes\", \"groups\", \"themes\", \"status\", "

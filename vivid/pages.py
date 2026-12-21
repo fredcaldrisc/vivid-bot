@@ -162,7 +162,9 @@ def privacy_page() -> str:
   <li><b>Your settings</b>, such as your sticky-note theme and morning brief.</li>
   <li><b>Delivery and status information</b>: whether a reminder was delivered, read, marked Done or Missed.</li>
   <li><b>Subscription and payment records</b>: a payment reference and the dates your subscription is active.
-      We never see or store your card or mobile-money details; the payment provider handles those.</li>
+      We never see or store your card number or mobile-money details; the payment provider handles those.
+      If you choose auto-renew, Paystack gives us a code that lets us charge that card for your plan, and we keep it
+      with the card's type and last four digits until you switch auto-renew off or delete your data.</li>
   <li><b>Numbers you share with us</b>: when you set a reminder for someone else, add someone to a group,
       invite a friend or buy a gift, we keep the number you give. {BOT_NAME} never messages that person
       until they contact {BOT_NAME} themselves (for reminders and groups, by sending the code you forwarded),
@@ -228,7 +230,14 @@ stop them at any time by sending <b>stop others</b>.</p>
 <p>{BOT_NAME} uses AI to read photos, transcribe and translate recordings, and write study notes. Check dates,
 names and figures before you rely on them.</p>
 <h2>Subscriptions</h2>
-<p>A subscription gives access for the period shown when you pay. You can stop at any time by not renewing.</p>
+<p>A subscription gives access for the period shown when you pay. If you paid once, it ends by itself
+unless you pay again.</p>
+<h2>Auto-renew</h2>
+<p>Auto-renew is optional and works with cards only. If you choose it when you pay, you allow us to take the same price
+from that card for each new period, shortly before the current one ends, until you stop it. We message you before every
+payment. To stop, send <b>auto-renew off</b> to {BOT_NAME} on WhatsApp before the payment is taken; your plan then runs to
+its end date. If the price or length of your plan changes, auto-renew is switched off and you choose again. If a payment
+fails, we may try up to three times over the following days.</p>
 <h2>Changes</h2>
 <p>We may update these terms; the date at the top shows the latest version.</p>
 <h2>Contact</h2>

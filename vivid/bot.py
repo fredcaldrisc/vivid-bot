@@ -38,6 +38,7 @@ from .themes import THEMES, UNIVERSITIES, find_theme
 from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
 from .payments import Paystack
+from .renewals import OFF_RE, ON_RE, Renewals
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
 
 TRIAL = "trial"  # stored as the user's plan during the free trial; gets Standard features
@@ -92,6 +93,7 @@ AUNTIE_NUDGES = ["👀 *Auntie:* I'm still waiting o.",
                  "😩 *Auntie:* Last warning. Do it now!"]
 AUNTIE_PRAISE = ["👏🏾 Ayekoo! See, was that hard?", "👵🏾 Good child. I'm proud of you.",
                  "✅ Well done. Now, the next one."]
+RENEW_WORDS = {"renew", "pay", "subscribe"}      # already subscribed: pay for the next period now
 SUBSCRIBE_WORDS = {"subscribe", "pay", "renew", "status", "subscription", "plan", "my plan"}
 UPGRADE_WORDS = {"premium", "upgrade", "go premium"}
 CANCEL_DRAFT_WORDS = {"cancel", "stop", "gyae"}
@@ -173,6 +175,7 @@ class VividBot:
         missed_after_minutes: int = 120,
         owner_numbers: frozenset | set | tuple = (),
         premium_enabled: bool = True,
+        auto_renew: bool = True,
         trial_days: int = 7,
         english_asr: OpenAITranscriber | None = None,
         referral_days: int = 7,
@@ -186,12 +189,13 @@ class VividBot:
         self.ai = ai
         self.asr = transcriber
         self.payments = payments
+        self.renewals = Renewals(self, auto_renew)
         self.sms = sms or ArkeselSMS("")
         self.tz = ZoneInfo(tz)
         self.audio_dir = Path(audio_dir)
         self.template_name = template_name
         self.template_lang = template_lang
-        self.plans = plans or build_plans(3000, 7000, 20, 30)
+        self.plans = plans or build_plans(3000, 7000, 30, 30)
         self.sms_schedule = [timedelta(minutes=m) for m in sms_schedule_minutes] or [timedelta(minutes=5)]
         self.nudge_first = timedelta(minutes=nudge_first_minutes)
         self.nudge_interval = timedelta(minutes=nudge_interval_minutes)
@@ -285,6 +289,17 @@ class VividBot:
             )
             return
 
+        # Stopping auto-renew always works, subscribed or not.
+        if OFF_RE.match(command):
+            self.renewals.turn_off(phone)
+            return
+        if ON_RE.match(command) and self.renewals.enabled and phone not in self.owner_numbers:
+            if self.renewals.is_on(user):
+                self.say(phone, self.renewals.summary(user))
+            else:
+                self._pay_link(phone, self._own_plan(user), auto=True)
+            return
+
         # Accepting someone's reminders (or joining a group) works without a subscription.
         if match := ACCEPT_RE.match(command):
             self._accept_invite(phone, user, match.group(1))
@@ -374,10 +389,14 @@ class VividBot:
                                 f"Reply *1* to subscribe to *{plan.name}* now ({plan.price_text} for {plan.days} days). "
                                 "Your remaining trial days are added on top.")
                 return
-            upsell = ""
+            if command in RENEW_WORDS and not self.renewals.is_on(user):
+                self._send_checkout(phone, self._own_plan(user))
+                return
+            upsell = f"\n\n{self.renewals.summary(user)}" if self.renewals.enabled else ""
             if plan.key == STANDARD and self.premium_enabled:
                 premium = self.plans[PREMIUM]
-                upsell = (f"\n\nWant {premium.days} days instead of {plan.days}, plus unlimited SMS backup when WhatsApp "
+                longer = f"{premium.days} days instead of {plan.days}, plus " if premium.days > plan.days else ""
+                upsell += (f"\n\nWant {longer}unlimited SMS backup when WhatsApp "
                           f"can't reach you? Reply *premium* to upgrade ({premium.price_text} for {premium.days} days).")
             self.say(phone, f"✅ Your *{plan.name}* subscription is active until {fmt_time(until)}.{upsell}")
             return
@@ -546,6 +565,14 @@ class VividBot:
             if minutes.isdigit() and target.isdigit():
                 self._snooze(phone, int(target), self.now_local() + timedelta(minutes=int(minutes)))
             return
+        if action == "pay":  # "pay:standard:auto" / "pay:standard:once"
+            plan_key, _, how = raw_id.partition(":")
+            if plan_key in self.plans and (plan_key != PREMIUM or self.premium_enabled):
+                self._pay_link(phone, plan_key, auto=how == "auto")
+            return
+        if action == "renew":  # a button under a renewal message sent as a template
+            self.say(phone, self.renewals.summary(self.db.get_user(phone) or {}))
+            return
         if action == "brief" and raw_id in ("bible", "motivation", "off"):
             self._set_brief(phone, raw_id)
             return
@@ -601,6 +628,7 @@ class VividBot:
         self.say(phone, f"😴 Snoozed · *{reminder['task']}* · {day}{hour}:{when:%M} {when:%p}")
 
     def _delete_everything(self, phone: str) -> None:
+        self.renewals.forget(phone)     # also removes the card at Paystack
         for path in self.db.delete_user_data(phone):
             try:
                 Path(path).unlink(missing_ok=True)
@@ -1234,6 +1262,10 @@ class VividBot:
         self.send_sms_fallbacks()
         self.db.sweep_missed(utcnow() - self.missed_after)
         try:
+            self.renewals.run()
+        except Exception:
+            log.exception("Renewals failed")
+        try:
             self.send_weekly_reports()
         except Exception:
             log.exception("Weekly report cards failed")
@@ -1522,12 +1554,30 @@ class VividBot:
         heading = f"Choose a {PRODUCT_NAME} plan:" if self.premium_enabled else f"Subscribe to {PRODUCT_NAME}:"
         self.say(phone, f"{intro}\n\n{heading}\n{self._plan_menu()}")
 
+    def _own_plan(self, user: dict) -> str:
+        """The plan someone would renew: theirs, if it's on sale."""
+        return PREMIUM if self.premium_enabled and user.get("plan") == PREMIUM else STANDARD
+
     def _send_checkout(self, phone: str, plan_key: str) -> None:
+        """Someone picked a plan: let them choose auto-renew or paying once."""
+        user = self.db.get_user(phone) or {}
+        if self.renewals.enabled and self.payments.enabled and not self.renewals.is_on(user):
+            self.renewals.offer(phone, self.plans[plan_key])
+        else:
+            self._pay_link(phone, plan_key)
+
+    def _pay_link(self, phone: str, plan_key: str, auto: bool = False) -> None:
         plan = self.plans[plan_key]
+        auto = auto and self.renewals.enabled
         if not self.payments.enabled:
             log.error("Checkout requested but PAYSTACK_SECRET_KEY is not set on the server")
         else:
             try:
+                if auto:
+                    reference, url = self.payments.create_checkout(phone, plan, auto=True)
+                    self.db.add_payment(reference, phone, plan.key, auto="start")
+                    self.say(phone, self.renewals.checkout_text(plan, url))
+                    return
                 reference, url = self.payments.create_checkout(phone, plan)
                 self.db.add_payment(reference, phone, plan.key)
                 self.say(phone, f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days.\n"
@@ -1538,7 +1588,33 @@ class VividBot:
         self.say(phone, f"*{PRODUCT_NAME} {plan.name}* ({plan.price_text} for {plan.days} days): payment is "
                         "temporarily unavailable. Please try again later. 🙏")
 
-    def confirm_payment(self, reference: str) -> bool:
+    def local_time(self, when: datetime) -> str:
+        return fmt_time(when.astimezone(self.tz))
+
+    def notify(self, phone: str, text: str, sms: bool = False) -> bool:
+        """An account message VIVID starts itself: WhatsApp if possible, the approved template outside the
+        24-hour window, then SMS when `sms` is set. True if one of them was accepted."""
+        last = parse_iso((self.db.get_user(phone) or {}).get("last_inbound_at"))
+        try:
+            if last is not None and utcnow() - last < SERVICE_WINDOW:
+                self.wa.send_text(phone, text)
+            else:
+                self.wa.send_template(phone, self.template_name, self.template_lang, [text.replace("*", "")],
+                                      button_payloads=["renew:info", "renew:info"])
+            return True
+        except Exception:
+            log.warning("Could not send an account message on WhatsApp", exc_info=True)
+        if not (sms and self.sms.enabled):
+            return False
+        try:
+            plain = re.sub(r"[^\x20-\x7e]", "", text.replace("*", "")).strip()
+            return bool(self.sms.send(phone, plain))
+        except Exception:
+            log.exception("Could not send an account message by SMS")
+            return False
+
+    def confirm_payment(self, reference: str, data: dict | None = None) -> bool:
+        """Activates a paid plan, once per reference. `data`: Paystack's details (needed to save a card)."""
         result = self.db.complete_payment(reference)
         if not result:
             return False
@@ -1549,12 +1625,25 @@ class VividBot:
             return True
         until = self.extend_subscription(phone, plan=plan_key)
         plan = self.plans.get(plan_key, self.plans[STANDARD])
+        self.db.set_renewal(phone, renew_ref=None, renew_tries=0, renew_tried_at=None)
         self._reward_referrer(phone)
+        if payment.get("auto") == "renew":
+            user = self.db.get_user(phone) or {}
+            card = f" from your {user['renew_card']}" if user.get("renew_card") else ""
+            self.notify(phone, f"🔁 Renewed! {PRODUCT_NAME} {plan.name} is active until {self.local_time(until)}. "
+                               f"{plan.price_text} was taken{card}. To stop, send auto-renew off.", sms=True)
+            return True
+        renewal = ""
+        if payment.get("auto") == "start":
+            saved = self.renewals.save_card(phone, plan, data or {})
+            renewal = "\n\n" + (self.renewals.summary(self.db.get_user(phone) or {}) if saved else
+                              "🔁 This card can't be charged automatically, so auto-renew is off. "
+                              "I'll remind you before your plan ends.")
         try:
             self.wa.send_text(
                 phone,
                 f"🎉 Payment received! *{PRODUCT_NAME} {plan.name}* is active until "
-                f"{fmt_time(until.astimezone(self.tz))}.\n\nTry it now: *Remind me to call mom at 6:30pm*",
+                f"{fmt_time(until.astimezone(self.tz))}.{renewal}\n\nTry it now: *Remind me to call mom at 6:30pm*",
             )
         except Exception:
             log.exception("Could not send payment confirmation")
@@ -2114,7 +2203,7 @@ class VividBot:
               "🧠 *study notes* (summary, key points, practice questions, flashcards).\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
               "*download notes* · *notes from Monday 7 December* · *delete note 3* · *done* · "
-              "*cancel 3* · *status* · *transcribe* · *transcripts* · "
+              "*cancel 3* · *status* · *renew* · *auto-renew on* / *off* · *transcribe* · *transcripts* · "
             + ("*premium* · " if self.premium_enabled else "")
             + "*delete my data*",
         )

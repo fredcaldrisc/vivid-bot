@@ -1,6 +1,6 @@
 """Vivid Reminders subscription plans.
 
-Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 20 days), with
+Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 30 days), with
           up to 5 SMS backups per reminder when WhatsApp can't reach your phone.
 Premium:  everything in Standard for longer (default GHS 70 for 30 days), unlimited SMS backup
           and the transcriber.
@@ -45,6 +45,7 @@ class Plan:
             "Reminders for other people and your WhatsApp groups",
             "Sticky notes in your own colours",
             "Done / Missed / Upcoming history",
+            "Auto-renew by card if you want it, or pay each time with mobile money",
         ]
         if self.sms_backups != 0:
             items.insert(3, f"{self.sms_text} when WhatsApp can't reach you")

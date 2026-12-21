@@ -66,7 +66,7 @@ class Settings:
     # Plans (pesewas: 3000 = GHS 30).
     standard_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("STANDARD_PRICE_PESEWAS", "3000")))
     premium_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_PESEWAS", "7000")))
-    standard_days: int = field(default_factory=lambda: int(os.environ.get("STANDARD_DAYS", "20")))
+    standard_days: int = field(default_factory=lambda: int(os.environ.get("STANDARD_DAYS", "30")))
     premium_days: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_DAYS", "30")))
     # Launch with Standard only; set PREMIUM_ENABLED=true when Premium is ready to sell.
     premium_enabled: bool = field(default_factory=lambda: _bool("PREMIUM_ENABLED", "false"))
@@ -100,6 +100,8 @@ class Settings:
         return build_plans(self.standard_price_pesewas, self.premium_price_pesewas,
                            self.standard_days, self.premium_days, self.premium_sms_backups,
                            self.standard_sms_backups)
+    # Offer "auto-renew by card" when people pay (Paystack can't auto-charge mobile money).
+    auto_renew: bool = field(default_factory=lambda: _bool("AUTO_RENEW", "true"))
     public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", ""))
 
     # SMS fallback (Arkesel)

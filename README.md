@@ -90,7 +90,7 @@ Create an OpenAI API key and set `OPENAI_API_KEY` (model: `OPENAI_TRANSCRIBE_MOD
 ### 4. Subscriptions (Paystack)
 1. Create a Paystack account (Ghana: cards and mobile money). Use the test secret key first.
 2. Set the webhook URL to `https://YOUR-DOMAIN/paystack/webhook`.
-3. Set `STANDARD_PRICE_PESEWAS` (3000 = GHS 30), `PREMIUM_PRICE_PESEWAS` (7000 = GHS 70), `STANDARD_DAYS` (20) and `PREMIUM_DAYS` (30). Subscribers reply *1* (Standard) or *2* (Premium) to get a Paystack link; *premium* upgrades.
+3. Set `STANDARD_PRICE_PESEWAS` (3000 = GHS 30), `PREMIUM_PRICE_PESEWAS` (7000 = GHS 70), `STANDARD_DAYS` (30) and `PREMIUM_DAYS` (30). Subscribers reply *1* (Standard) or *2* (Premium) to get a Paystack link; *premium* upgrades.
 
 Grant access by hand (for testers or cash payments):
 ```bash
@@ -125,3 +125,12 @@ Any Python host with a **persistent disk** (Render with a disk, Railway volume, 
 ## Before going big
 - Move SQLite and the saved voice notes to Postgres and object storage (e.g. Supabase) so you can run more than one instance.
 - Users' voice notes are personal data. Tell subscribers they are stored, and delete them after delivery if you don't need them.
+
+## Auto-renew
+
+People choose when they pay: **Auto-renew** (card only) or **Pay once** (mobile money or card). Paystack can't charge mobile money again without the customer approving it, so those subscribers get a reminder 2 days before their plan ends. Code: `vivid/renewals.py`.
+
+- A message goes out up to 48 hours before the end, and the card is charged in the last 24 hours, between 8am and 8pm. If the message can't be delivered, the card is **not** charged. For people who haven't written in 24 hours, delivery needs the approved `vivid_reminder` template (or Arkesel SMS).
+- A failed payment is tried again daily, 3 times in all, then auto-renew switches off. An unclear result is looked up at Paystack first, never charged again blindly.
+- If you change a plan's price or days, existing auto-renewals switch off and people choose again.
+- `AUTO_RENEW=false` stops offering it and stops all automatic charges.

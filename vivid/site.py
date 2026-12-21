@@ -224,7 +224,8 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
   <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
-  <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
+  <li class="card"><h3>status</h3><p>Check your plan and when it ends.</p></li>
+  <li class="card"><h3>renew · auto-renew on · auto-renew off</h3><p>Pay for the next period, or let your card renew it. Stop whenever you like.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>See what Premium adds: unlimited SMS backup and the transcriber.</p></li>
   <li class="card"><h3>help</h3><p>Show the menu again.</p></li>
@@ -274,8 +275,15 @@ def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0)
 <h2>How do I pay?</h2>
 <p>Message {BOT_NAME} on WhatsApp and reply <b>1</b>. {BOT_NAME} sends you a secure Paystack link where you pay
 with mobile money or card, and confirms on WhatsApp as soon as the payment goes through.</p>
+<h2>Can it renew by itself?</h2>
+<p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
+end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes
+anything again. Auto-renew works with cards only, because mobile money payments must be approved on your phone each
+time.</p>
 <h2>Can I stop?</h2>
-<p>Yes. Your plan simply ends after {std.days} days unless you pay again. You can also
+<p>Yes. If you paid once, your plan simply ends after {std.days} days unless you pay again, and {BOT_NAME} reminds you
+before it does. If you chose auto-renew, send <b>auto-renew off</b> at any time: no more payments are taken and
+your plan runs to its end date. You can also
 <a href="/data-deletion">delete all your data</a> at any time.</p>"""
         return layout("Pricing", main)
     main = f"""<h1>Pricing</h1>
@@ -289,8 +297,14 @@ with mobile money or card, and confirms on WhatsApp as soon as the payment goes 
 <p>Message {BOT_NAME} on WhatsApp and reply <b>1</b> for {std.name} or <b>2</b> for {pre.name}. {BOT_NAME}
 sends you a secure Paystack link where you pay with mobile money or card, and confirms on WhatsApp as soon as
 the payment goes through. Already on {std.name}? Send <b>premium</b> to upgrade.</p>
+<h2>Can it renew by itself?</h2>
+<p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
+end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes
+anything again. Auto-renew works with cards only, because mobile money payments must be approved on your phone each
+time.</p>
 <h2>Can I stop?</h2>
-<p>Yes. Your plan simply ends after its {std.days} days ({std.name}) or {pre.days} days ({pre.name})
-unless you pay again. You can also
+<p>Yes. If you paid once, your plan simply ends after its {std.days} days ({std.name}) or {pre.days} days ({pre.name}) unless you pay again, and {BOT_NAME} reminds you
+before it does. If you chose auto-renew, send <b>auto-renew off</b> at any time: no more payments are taken and
+your plan runs to its end date. You can also
 <a href="/data-deletion">delete all your data</a> at any time.</p>"""
     return layout("Pricing", main)

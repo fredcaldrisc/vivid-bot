@@ -153,6 +153,11 @@ def text_msg(body):
     return {"from": PHONE, "id": f"wamid.{next(_ids)}", "type": "text", "text": {"body": body}}
 
 
+def tap(button_id):
+    return {"from": PHONE, "id": f"wamid.{next(_ids)}", "type": "interactive",
+            "interactive": {"type": "button_reply", "button_reply": {"id": button_id, "title": "x"}}}
+
+
 def voice_msg():
     return {"from": PHONE, "id": f"wamid.{next(_ids)}", "type": "audio", "audio": {"id": "media-9", "mime_type": "audio/ogg", "voice": True}}
 
@@ -196,9 +201,11 @@ def test_unsubscribed_user_is_asked_to_subscribe(env, monkeypatch):
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))
     menu = wa.last_text()
-    assert "Standard*: GHS 30 for 20 days" in menu and "Premium*: GHS 70 for 30 days" in menu and "Reply *1* or *2*" in menu
+    assert "Standard*: GHS 30 for 30 days" in menu and "Premium*: GHS 70 for 30 days" in menu and "Reply *1* or *2*" in menu
     assert bot.db.pending_reminders(PHONE) == []
     webhook(client, text_msg("2"))
+    assert [b[0] for b in wa.sent[-1][3]] == ["pay:premium:auto", "pay:premium:once"]   # they choose first
+    webhook(client, tap("pay:premium:once"))
     assert "https://pay.example/premium" in wa.last_text() and "GHS 70" in wa.last_text()
 
 
@@ -207,6 +214,7 @@ def test_paystack_webhook_activates_subscription(env, monkeypatch):
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: ("ref-1", "https://pay.example/ref-1"))
     webhook(client, text_msg("hi"))
     webhook(client, text_msg("premium"))
+    webhook(client, tap("pay:premium:once"))
     body = json.dumps({"event": "charge.success", "data": {"reference": "ref-1"}}).encode()
     assert client.post("/paystack/webhook", data=body, content_type="application/json", headers={"x-paystack-signature": "bad"}).status_code == 401
     sig = hmac.new(b"sk_test_secret", body, hashlib.sha512).hexdigest()
@@ -709,7 +717,9 @@ def test_status_shows_plan_and_upgrade_offer(env, monkeypatch):
     bot.extend_subscription(PHONE)
     webhook(client, text_msg("status"))
     assert "*Standard* subscription" in wa.last_text() and "Reply *premium*" in wa.last_text()
+    assert "Want unlimited SMS" in wa.last_text()       # both plans are 30 days: no "30 days instead of 30"
     webhook(client, text_msg("upgrade"))
+    webhook(client, tap("pay:premium:once"))
     assert "Premium" in wa.last_text() and "https://pay.example/up" in wa.last_text()
 
 
@@ -744,6 +754,7 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
     webhook(client, text_msg("status"))
     assert "free trial" in wa.last_text() and "Reply *1*" in wa.last_text()
     webhook(client, text_msg("1"))                                   # can subscribe early
+    webhook(client, tap("pay:standard:once"))
     assert "https://pay.example/standard" in wa.last_text()
 
     # Trial over: asked to subscribe, with a trial-ended message.
@@ -774,7 +785,7 @@ def test_paying_during_trial_keeps_remaining_days(env):
     assert bot.confirm_payment("ref-1")
     user = bot.db.get_user(PHONE)
     assert user["plan"] == "standard" and not bot.on_trial(user)
-    assert parse_iso(user["subscribed_until"]) - trial_end == timedelta(days=20)
+    assert parse_iso(user["subscribed_until"]) - trial_end == timedelta(days=30)
 
 
 def test_launch_mode_offers_standard_only(tmp_path, monkeypatch):
@@ -787,13 +798,16 @@ def test_launch_mode_offers_standard_only(tmp_path, monkeypatch):
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan: (f"ref-{plan.key}", f"https://pay.example/{plan.key}"))
     bot.handle_message(text_msg("hi"))
     menu = wa.last_text()
-    assert "Standard*: GHS 30 for 20 days" in menu and "Reply *1*" in menu
+    assert "Standard*: GHS 30 for 30 days" in menu and "Reply *1*" in menu
     assert "Premium*: GHS 70 for 30 days" in menu and "Reply *2*" not in menu    # listed, not buyable
     bot.handle_message(text_msg("2"))
     reply = wa.last_text()
     assert "Premium*: GHS 70 for 30 days" in reply and "SMS backup" in reply and "Reply *1*" in reply
     assert "coming soon" not in reply.lower() and "pay.example" not in reply
+    bot.handle_message(tap("pay:premium:auto"))       # not on sale: an old or made-up button does nothing
+    assert wa.last_text() == reply
     bot.handle_message(text_msg("1"))
+    bot.handle_message(tap("pay:standard:once"))
     assert "https://pay.example/standard" in wa.last_text()
     bot.extend_subscription(PHONE)
     bot.handle_message(text_msg("status"))
@@ -814,7 +828,7 @@ def test_launch_mode_website_lists_premium_without_selling_it(tmp_path, monkeypa
     )
     client = create_app(settings, bot=bot, run_async=False).test_client()
     pricing = client.get("/pricing").get_data(as_text=True)
-    assert "GHS 30</p>" in pricing and "for 20 days" in pricing
+    assert "GHS 30</p>" in pricing and "for 30 days" in pricing
     assert "<details" in pricing and "Premium: GHS 70 for 30 days</summary>" in pricing   # tap to read
     assert "Get Premium" not in pricing and "reply <b>2</b>" not in pricing.lower()      # not buyable yet
     home = client.get("/").get_data(as_text=True)
@@ -1723,7 +1737,7 @@ def test_website_covers_current_features_and_legal_pages(env):
 class FakeClaude:
     """Stands in for the Anthropic client; remembers what it was sent."""
 
-    def __init__(self, text="It costs GHS 30 for 20 days.", stop="end_turn"):
+    def __init__(self, text="It costs GHS 30 for 30 days.", stop="end_turn"):
         self.calls, self.text, self.stop, self.messages = [], text, stop, self
 
     def stream(self, **kwargs):
@@ -1781,7 +1795,7 @@ def test_kuu_answers_questions_from_the_websites_facts(env):
     assert "tools" not in sent                            # answers only: Kuu can't do anything
     assert sent["system"][0]["cache_control"] == {"type": "ephemeral"}
     system = sent["system"][0]["text"]
-    assert "GHS 30 for 20 days" in system and "7 days" in system and "Premium can't be bought right now" in system
+    assert "GHS 30 for 30 days" in system and "7 days" in system and "Premium can't be bought right now" in system
     assert "233506281109" in system and "Group reminders" in system and "{" not in system
     assert env[2].sent == []                              # nothing goes to WhatsApp
 
@@ -1836,3 +1850,227 @@ def test_kuu_sends_twi_to_the_stronger_model(env):
     client = kuu_site(env, claude, twi_daily_limit=1)
     assert [client.post("/kuu/ask", json={"question": "Medaase"}).status_code for _ in range(2)] == [200, 200]
     assert [c["model"] for c in claude.calls] == ["claude-opus-5-5", "claude-haiku-5-5"]
+
+
+class FakePaystack:
+    """Paystack with cards that can be charged again. `answers`: what each charge does."""
+
+    def __init__(self, bot, monkeypatch, answers=("success",)):
+        self.answers, self.charges, self.removed, self.checkouts, self.found = list(answers), [], [], [], {}
+        for name in ("create_checkout", "charge_card", "look_up", "deactivate_card"):
+            monkeypatch.setattr(bot.payments, name, getattr(self, name))
+
+    def create_checkout(self, phone, plan, gift_to=None, auto=False):
+        self.checkouts.append(auto)
+        return f"ref-{len(self.checkouts)}", "https://pay.example/x"
+
+    def charge_card(self, phone, plan, authorization, email, reference):
+        self.charges.append((plan.price_pesewas, authorization, email, reference))
+        answer = self.answers.pop(0) if self.answers else "success"
+        if answer == "timeout":
+            raise RuntimeError("no answer")
+        return {"status": answer}
+
+    def look_up(self, reference):
+        return {"status": self.found.get(reference, "not_found")}
+
+    def deactivate_card(self, authorization):
+        self.removed.append(authorization)
+
+
+CARD = {"authorization": {"authorization_code": "AUTH_1", "reusable": True, "channel": "card", "brand": "visa",
+                          "last4": "4081"}, "customer": {"email": "vividreminders+233@gmail.com"}}
+
+
+def auto_subscriber(env, monkeypatch, answers=("success",)):
+    client, bot, wa = env
+    ps = FakePaystack(bot, monkeypatch, answers)
+    noon = bot.now_local().replace(hour=12)
+    bot.now_local = lambda: noon
+    webhook(client, text_msg("hi"))
+    webhook(client, text_msg("1"))
+    webhook(client, tap("pay:standard:auto"))
+    body = json.dumps({"event": "charge.success", "data": {"reference": "ref-1", "status": "success", **CARD}}).encode()
+    sig = hmac.new(b"sk_test_secret", body, hashlib.sha512).hexdigest()
+    client.post("/paystack/webhook", data=body, content_type="application/json", headers={"x-paystack-signature": sig})
+    return client, bot, wa, ps
+
+
+def ends_in(bot, hours, noticed_hours_ago=None):
+    until = iso(utcnow() + timedelta(hours=hours))
+    bot.db.set_subscribed_until(PHONE, parse_iso(until))
+    if noticed_hours_ago is not None:
+        bot.db.set_renewal(PHONE, renew_notice=f"{until}|{iso(utcnow() - timedelta(hours=noticed_hours_ago))}")
+    return parse_iso(until)
+
+
+def test_auto_renew_is_chosen_explained_and_charged_once(env, monkeypatch):
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch)
+    offer, terms, paid = wa.sent[-3], wa.sent[-2][2], wa.sent[-1][2]
+    assert "card only" in offer[2] and "mobile money or card" in offer[2]
+    assert "every 30 days until you stop it" in terms and "auto-renew off" in terms and ps.checkouts == [True]
+    assert "Auto-renew is *on*" in paid and "Visa ending 4081" in paid
+    webhook(client, text_msg("status"))
+    assert "Auto-renew is *on*" in wa.last_text()
+
+    ends_in(bot, 60)
+    sent = len(wa.sent)
+    bot.renewals.run()
+    assert len(wa.sent) == sent                                  # too early to say anything
+    ends_in(bot, 47)
+    for _ in range(3):
+        bot.renewals.run()
+    assert len(wa.sent) == sent + 1 and "GHS 30 from your Visa ending 4081" in wa.last_text() and ps.charges == []
+    until = ends_in(bot, 23, noticed_hours_ago=2)
+    bot.renewals.run()
+    assert ps.charges == []                                      # told only 2 hours ago
+    until = ends_in(bot, 23, noticed_hours_ago=24)
+    for _ in range(3):
+        bot.renewals.run()
+    assert len(ps.charges) == 1 and ps.charges[0][:3] == (3000, "AUTH_1", "vividreminders+233@gmail.com")
+    user = bot.db.get_user(PHONE)
+    assert parse_iso(user["subscribed_until"]) == until + timedelta(days=30) and user["renew_ref"] is None
+    assert "Renewed!" in wa.last_text() and "GHS 30 was taken" in wa.last_text()
+    assert bot.confirm_payment(ps.charges[0][3], CARD) is False  # Paystack's webhook for the same charge
+
+
+def test_auto_renew_stops_when_told_to(env, monkeypatch):
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch)
+    ends_in(bot, 23, noticed_hours_ago=24)
+    webhook(client, text_msg("Auto-renew off"))
+    assert "Nothing more will be taken" in wa.last_text() and "stays active until" in wa.last_text()
+    assert ps.removed == ["AUTH_1"]
+    bot.renewals.run()
+    assert ps.charges == []
+    webhook(client, text_msg("cancel my subscription"))
+    assert "isn't on" in wa.last_text()
+    webhook(client, text_msg("auto renew on"))                   # back on: pays by card again, with the terms shown
+    assert ps.checkouts == [True, True] and "By paying you agree" in wa.last_text()
+
+    bot.confirm_payment("ref-2", {**CARD, "authorization": {**CARD["authorization"], "authorization_code": "AUTH_2"}})
+    webhook(client, text_msg("delete my data"))
+    webhook(client, text_msg("DELETE ALL"))
+    assert ps.removed == ["AUTH_1", "AUTH_2"]
+
+
+def test_auto_renew_failures_and_unknown_results(env, monkeypatch):
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch, ["timeout", "failed", "failed"])
+    until = ends_in(bot, 23, noticed_hours_ago=24)
+    bot.renewals.run()
+    bot.renewals.run()
+    assert len(ps.charges) == 1                                  # unknown result: never charged again blindly
+    first = ps.charges[0][3]
+    ps.found[first] = "ongoing"
+    bot.db.set_renewal(PHONE, renew_tried_at=iso(utcnow() - timedelta(hours=30)))
+    bot.renewals.run()
+    assert len(ps.charges) == 1 and bot.db.get_user(PHONE)["renew_ref"] == first
+    ps.found[first] = "failed"
+    bot.renewals._looked_up.clear()
+    bot.renewals.run()
+    assert "try again tomorrow" in wa.last_text() and bot.db.get_user(PHONE)["renew_ref"] is None
+    bot.renewals.run()
+    assert len(ps.charges) == 2                                  # a day later: tries again
+    bot.renewals.run()
+    assert len(ps.charges) == 2                                  # not twice in a day
+    bot.db.set_renewal(PHONE, renew_tried_at=iso(utcnow() - timedelta(hours=25)))
+    bot.renewals.run()
+    assert len(ps.charges) == 3 and "auto-renew is off" in wa.last_text() and ps.removed == ["AUTH_1"]
+    assert parse_iso(bot.db.get_user(PHONE)["subscribed_until"]) == until     # nothing paid, nothing added
+
+
+def test_unknown_result_that_was_paid_extends_the_plan(env, monkeypatch):
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch, ["timeout"])
+    until = ends_in(bot, 23, noticed_hours_ago=24)
+    bot.renewals.run()
+    ps.found[ps.charges[0][3]] = "success"
+    bot.db.set_renewal(PHONE, renew_tried_at=iso(utcnow() - timedelta(minutes=11)))
+    bot.renewals.run()
+    assert parse_iso(bot.db.get_user(PHONE)["subscribed_until"]) == until + timedelta(days=30) and len(ps.charges) == 1
+
+
+def test_no_charge_without_notice_or_after_a_price_change(env, monkeypatch):
+    from vivid.plans import build_plans
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch)
+    ends_in(bot, 40)
+    wa_send, sms_send = wa.send_text, wa.sms.send
+
+    def broken(*a, **k):
+        raise RuntimeError("undeliverable")
+    monkeypatch.setattr(wa, "send_text", broken)
+    monkeypatch.setattr(wa.sms, "send", broken)
+    bot.renewals.run()
+    until = ends_in(bot, 20)
+    bot.db.set_renewal(PHONE, renew_notice=f"{iso(until)}|")     # the notice for this period didn't get through
+    bot.renewals.run()
+    assert ps.charges == []
+    monkeypatch.setattr(wa, "send_text", wa_send)
+    monkeypatch.setattr(wa.sms, "send", sms_send)
+
+    bot.plans = build_plans(4000, 7000, 30, 30)
+    ends_in(bot, 40)
+    bot.renewals.run()
+    assert "nothing will be taken" in wa.last_text() and ps.removed == ["AUTH_1"] and ps.charges == []
+
+
+def test_paying_once_gets_a_reminder_but_is_never_charged(env, monkeypatch):
+    client, bot, wa = env
+    ps = FakePaystack(bot, monkeypatch)
+    noon = bot.now_local().replace(hour=12)
+    bot.now_local = lambda: noon
+    webhook(client, text_msg("hi"))
+    ends_in(bot, 40)
+    sent = len(wa.sent)
+    bot.renewals.run()
+    assert len(wa.sent) == sent                                  # trial: the usual message when it ends
+    webhook(client, text_msg("1"))
+    webhook(client, tap("pay:standard:once"))
+    bot.confirm_payment("ref-1", CARD)                           # paid by card, but chose "pay once"
+    assert not bot.db.get_user(PHONE)["renew_auth"] and ps.checkouts == [False]
+    ends_in(bot, 40)
+    for _ in range(3):
+        bot.renewals.run()
+    assert "Send *renew*" in wa.last_text() and sum("Send *renew*" in str(m[2]) for m in wa.sent) == 1
+    webhook(client, text_msg("renew"))
+    assert wa.sent[-1][3][0][0] == "pay:standard:auto"           # can pay early, and choose again
+    ends_in(bot, 5)
+    bot.renewals.run()
+    assert ps.charges == []
+
+    webhook(client, tap("pay:standard:auto"))                    # a card Paystack can't charge again
+    bot.confirm_payment("ref-2", {"authorization": {"authorization_code": "A", "reusable": False}})
+    assert "can't be charged automatically" in wa.last_text() and not bot.db.get_user(PHONE)["renew_auth"]
+
+
+def test_paystack_requests_for_auto_renew(monkeypatch):
+    from types import SimpleNamespace as N
+    from vivid import payments
+    from vivid.plans import build_plans
+    plan, calls, reply = build_plans(3000, 7000, 30, 30)["standard"], [], {}
+    answer = lambda: N(status_code=reply.get("code", 200), content=b"x", text="", json=lambda: reply["body"])
+    monkeypatch.setattr(payments.requests, "post", lambda url, json, headers, timeout: calls.append((url, json)) or answer())
+    monkeypatch.setattr(payments.requests, "request", lambda m, url, json, timeout, headers: calls.append((url, json)) or answer())
+    ps = Paystack("sk_test_x")
+    reply["body"] = {"status": True, "data": {"authorization_url": "u", "status": "success"}}
+    ps.create_checkout(PHONE, plan, auto=True)
+    ps.create_checkout(PHONE, plan)
+    assert calls[0][1]["channels"] == ["card"] and "channels" not in calls[1][1]
+    assert ps.charge_card(PHONE, plan, "AUTH_1", "a@b.c", "r1")["status"] == "success"
+    assert calls[2][0].endswith("/transaction/charge_authorization")
+    assert calls[2][1]["amount"] == 3000 and calls[2][1]["authorization_code"] == "AUTH_1" and calls[2][1]["reference"] == "r1"
+    ps.deactivate_card("AUTH_1")
+    assert calls[3][0].endswith("/customer/authorization/deactivate")
+    reply.update(code=400, body={"status": False, "message": "Declined"})
+    assert ps.charge_card(PHONE, plan, "AUTH_1", "a@b.c", "r2")["status"] == "failed"
+    reply.update(body={"status": False, "message": "Transaction reference not found."})
+    assert ps.look_up("r2") == {"status": "not_found"}
+    reply.update(code=502)
+    with pytest.raises(RuntimeError):
+        ps.charge_card(PHONE, plan, "AUTH_1", "a@b.c", "r3")
+
+
+def test_website_explains_auto_renew(env):
+    client = env[0]
+    pricing = client.get("/pricing").get_data(as_text=True)
+    assert "auto-renew off" in pricing and "cards only" in pricing and "for 30 days" in pricing and "20 days" not in pricing
+    assert "cards only" in client.get("/terms").get_data(as_text=True)
+    assert "last four digits" in client.get("/privacy").get_data(as_text=True)

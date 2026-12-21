@@ -73,6 +73,7 @@ def build_bot(settings: Settings) -> VividBot:
         sms=ArkeselSMS(settings.arkesel_api_key, settings.sms_sender),
         plans=settings.plans,
         premium_enabled=settings.premium_enabled,
+        auto_renew=settings.auto_renew,
         trial_days=settings.trial_days,
         referral_days=settings.referral_days,
         morning_template=settings.morning_template,
@@ -252,8 +253,9 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             return jsonify(error="invalid signature"), 401
         event = request.get_json(silent=True) or {}
         if event.get("event") == "charge.success":
-            reference = (event.get("data") or {}).get("reference", "")
-            if bot.confirm_payment(reference):
+            data = event.get("data") or {}
+            reference = data.get("reference", "")
+            if bot.confirm_payment(reference, data):
                 log.info("Subscription activated for payment %s", reference)
         return jsonify(status="ok"), 200
 
