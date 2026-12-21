@@ -137,8 +137,8 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
     hero = f"""<section class="hero"><div class="wrap">
   <div class="welcome">
     <div><img class="emoji" src="/vivid-emoji.svg" alt="{BOT_NAME}, a smiling alarm clock" width="512" height="494">
-    <p class="says">Hello, my name is <b>OFFEIBEA</b>.</p></div>
-    <img class="lady" src="/offeibea.svg" alt="Offeibea, in a dark suit and white shirt, arms folded" width="460" height="740">
+    <p class="says">Hello, my name is <b>Kuu</b>.</p></div>
+    <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit and white shirt, arms folded" width="760" height="1000">
   </div>
   <h1>Never forget <span class="grad">what matters</span>.</h1>
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>

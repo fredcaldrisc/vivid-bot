@@ -149,7 +149,7 @@ def fmt_time(dt: datetime) -> str:
     return f"{dt:%a %d %b} at {hour}:{dt:%M} {dt:%p}"
 
 
-WELCOME_PICTURE = Path(__file__).resolve().parent.parent / "brand" / "welcome.png"
+WELCOME_PICTURE = Path(__file__).resolve().parent.parent / "brand" / "welcome.jpg"
 
 
 class VividBot:
@@ -1444,11 +1444,11 @@ class VividBot:
         return True
 
     def _say_welcome(self, phone: str, text: str) -> None:
-        """The welcome picture (Offeibea + VIVID emoji) with the text beneath it; just the text if it fails."""
+        """The welcome picture (Kuu + VIVID emoji) with the text beneath it; just the text if it fails."""
         try:
             media_id, uploaded = getattr(self, "_welcome_media", (None, None))
             if not media_id or utcnow() - uploaded > timedelta(days=20):  # Meta keeps uploads for 30 days
-                media_id = self.wa.upload_media(WELCOME_PICTURE.read_bytes(), "image/png", filename="welcome.png")
+                media_id = self.wa.upload_media(WELCOME_PICTURE.read_bytes(), "image/jpeg", filename="welcome.jpg")
                 self._welcome_media = (media_id, utcnow())
             if len(text) <= 1024:
                 self.wa.send_image(phone, media_id, text)

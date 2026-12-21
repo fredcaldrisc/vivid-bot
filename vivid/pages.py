@@ -49,11 +49,10 @@ CSS = """
   h2 { font-size: 1.2rem; margin-top: 2rem; }
   .updated, .muted { color: var(--muted); }
   .hero { background: #000; color: #fff; text-align: center; padding: 32px 0 40px; }
-  .hero .welcome { display: flex; justify-content: space-between; align-items: flex-start; gap: 5%; margin: -12px 0 24px;
-                   border-bottom: 1px solid #2a2a31; }
+  .hero .welcome { display: flex; justify-content: space-between; align-items: flex-start; gap: 5%; margin: -8px 0 24px; }
   .hero .welcome div { width: 48%; }
   .hero .emoji { width: 100%; max-width: 270px; height: auto; display: block; }
-  .hero .lady { width: 47%; max-width: 330px; height: auto; display: block; }
+  .hero .kuu { width: 47%; max-width: 340px; height: auto; display: block; border-radius: 18px; }
   .hero .says { position: relative; margin: 18px 0 0; padding: 12px 14px; border-radius: 18px; background: #fff; color: #1d1d1f;
                 text-align: left; line-height: 1.3; font-size: clamp(1rem, 4.4vw, 1.6rem); font-weight: 600; }
   .hero .says b { color: #a3127a; }
