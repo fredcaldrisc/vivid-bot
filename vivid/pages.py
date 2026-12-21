@@ -4,10 +4,11 @@ data-deletion instructions), plus the shared layout the website uses too."""
 import os
 from html import escape
 
-from . import BOT_NAME, PRODUCT_NAME
+from . import BOT_NAME, PRODUCT_NAME, chat_widget
 
 UPDATED = "21 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
+show_chat = False  # set by create_app when Kuu can answer
 
 
 def contact_email() -> str:
@@ -49,15 +50,19 @@ CSS = """
   h2 { font-size: 1.2rem; margin-top: 2rem; }
   .updated, .muted { color: var(--muted); }
   .hero { background: #000; color: #fff; text-align: center; padding: 32px 0 40px; }
-  .hero .welcome { display: flex; justify-content: space-between; align-items: flex-start; gap: 5%; margin: -8px 0 24px; }
-  .hero .welcome div { width: 48%; }
-  .hero .emoji { width: 100%; max-width: 270px; height: auto; display: block; }
-  .hero .kuu { width: 47%; max-width: 340px; height: auto; display: block; border-radius: 18px; }
-  .hero .says { position: relative; margin: 18px 0 0; padding: 12px 14px; border-radius: 18px; background: #fff; color: #1d1d1f;
-                text-align: left; line-height: 1.3; font-size: clamp(1rem, 4.4vw, 1.6rem); font-weight: 600; }
+  .hero .welcome { display: grid; grid-template-columns: 46% 1fr; gap: 20px 24px; align-items: center; }
+  .hero .kuu { width: 100%; height: auto; display: block; border-radius: 18px; }
+  .hero .pitch { grid-column: 1 / -1; }
+  .hero .says { position: relative; margin: 0; padding: 12px 14px; border-radius: 18px; background: #fff; color: #1d1d1f;
+                text-align: left; line-height: 1.3; font-size: clamp(1.05rem, 4.6vw, 1.5rem); font-weight: 600; }
   .hero .says b { color: #a3127a; }
-  .hero .says::after { content: ""; position: absolute; left: 100%; top: 16px; border: 9px solid transparent;
-                       border-left: 16px solid #fff; border-right: 0; }
+  .hero .says::before { content: ""; position: absolute; right: 100%; top: 18px; border: 9px solid transparent;
+                        border-right: 16px solid #fff; border-left: 0; }
+  @media (min-width: 720px) {
+    .hero .welcome { grid-template-columns: 330px 1fr; gap: 18px 36px; text-align: left; max-width: 860px; }
+    .hero .kuu { grid-row: 1 / 3; } .hero .pitch { grid-column: 2; align-self: start; }
+    .hero .says { align-self: end; justify-self: start; padding: 14px 20px; } .hero .pitch p { margin-left: 0; }
+  }
   .hero h1 { font-size: 2rem; margin-top: 8px; }
   .hero p { color: #d6d6de; font-size: 1.1rem; max-width: 34em; margin: .5rem auto 1.25rem; }
   .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -118,7 +123,7 @@ def layout(title: str, main: str, hero: str = "") -> str:
 <meta property="og:title" content="{BOT_NAME} · {PRODUCT_NAME}">
 <meta property="og:description" content="WhatsApp reminders in English or Twi, by text or voice note.">
 <meta property="og:image" content="{escape(_base_url())}/logo-256.png">
-<style>{CSS}</style></head><body>
+<style>{CSS}{chat_widget.CSS if show_chat else ""}</style></head><body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/"><img src="/logo-64.png" alt="" width="36" height="36">{BOT_NAME}</a>
   <nav><a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a></nav>
@@ -132,7 +137,7 @@ def layout(title: str, main: str, hero: str = "") -> str:
   <a href="/privacy">Privacy policy</a><a href="/terms">Terms of service</a><a href="/data-deletion">Delete your data</a>
   <div>Contact: <a href="mailto:{escape(contact_email())}">{escape(contact_email())}</a></div>
   <div>© {UPDATED[-4:]} {PRODUCT_NAME}</div>
-</div></footer>
+</div></footer>{chat_widget.HTML if show_chat else ""}
 </body></html>"""
 
 
@@ -164,6 +169,11 @@ def privacy_page() -> str:
       and they can reply <b>stop others</b> at any time to stop all reminders set by other people.</li>
 </ul>
 
+<h2>Kuu, the website chatbot</h2>
+<p>When you ask Kuu a question on our website, your question and the last few messages of that chat are sent to
+Anthropic (Claude) to write the answer. We don't save the chat; it disappears when you leave or reload the page. To stop misuse,
+we count questions per internet address, in memory only, for up to a day. Please don't share private details with Kuu.</p>
+
 <h2>How we use it</h2>
 <p>Only to run the reminder service: understand your reminder, send it to you on time on WhatsApp
 (or by SMS if WhatsApp can't reach your phone), and manage your subscription. We do not sell your data
@@ -173,7 +183,8 @@ or use it for advertising.</p>
 <ul>
   <li><b>Meta (WhatsApp)</b> carries the messages between you and {BOT_NAME}.</li>
   <li><b>Anthropic (Claude)</b> reads the text of your messages to find the time and write reminders and notes,
-      reads the photos you send to find dates, and writes translations and study notes.</li>
+      reads the photos you send to find dates, and writes translations and study notes. It also answers questions put to Kuu
+      on the website.</li>
   <li><b>GhanaNLP (Khaya)</b> may transcribe voice notes (English and Twi) to find the reminder time, and
       transcribes Twi recordings you send to the Premium transcriber.</li>
   <li><b>OpenAI</b> transcribes recordings you send to the Premium transcriber.</li>

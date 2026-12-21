@@ -134,15 +134,12 @@ def _trial_text(trial_days: int) -> str:
 
 def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
     trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
-    hero = f"""<section class="hero"><div class="wrap">
-  <div class="welcome">
-    <div><img class="emoji" src="/vivid-emoji.svg" alt="{BOT_NAME}, a smiling alarm clock" width="512" height="494">
-    <p class="says">Hello, my name is <b>Kuu</b>.</p></div>
-    <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit and white shirt, arms folded" width="760" height="1000">
-  </div>
-  <h1>Never forget <span class="grad">what matters</span>.</h1>
+    hero = f"""<section class="hero"><div class="wrap welcome">
+  <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit with a {BOT_NAME} pin, arms folded" width="760" height="1000">
+  <p class="says">Hello, my name is <b>Kuu</b>.</p>
+  <div class="pitch"><h1>Never forget <span class="grad">what matters</span>.</h1>
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
-  {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}
+  {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}</div>
 </div></section>"""
     main = f"""<h2>Looks like this</h2>
 <div class="chat" aria-label="Example WhatsApp conversation">

@@ -108,6 +108,10 @@ class Settings:
     # A fired reminder not marked Done within this many minutes becomes Missed.
     missed_after_minutes: int = field(default_factory=lambda: int(os.environ.get("MISSED_AFTER_MINUTES", "120")))
 
+    # Kuu, the website's question-and-answer chatbot
+    site_chat: bool = field(default_factory=lambda: _bool("SITE_CHAT", "true"))
+    site_chat_daily_limit: int = field(default_factory=lambda: int(os.environ.get("SITE_CHAT_DAILY_LIMIT", "500")))
+
     # App
     admin_token: str = field(default_factory=lambda: os.environ.get("ADMIN_TOKEN", ""))
     # WhatsApp numbers (digits only, comma-separated) that always have access without paying,

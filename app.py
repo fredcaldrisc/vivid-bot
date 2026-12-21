@@ -18,6 +18,7 @@ from vivid.ai import ReminderAI
 from vivid.bot import VividBot
 from vivid.config import Settings
 from vivid.db import Database
+from vivid.kuu import MAX_QUESTION, Kuu, KuuBusy
 from vivid.payments import Paystack
 from vivid.scheduler import start_scheduler
 from vivid.sms import ArkeselSMS
@@ -101,7 +102,17 @@ def _check_webhook_subscription(bot: VividBot, settings: Settings) -> None:
         log.exception("Webhook subscription check failed")
 
 
-def create_app(settings: Settings | None = None, bot: VividBot | None = None, run_async: bool = True) -> Flask:
+def build_kuu(settings: Settings) -> Kuu | None:
+    """The website chatbot, or None when it's switched off or there's no Claude key."""
+    if not settings.site_chat or not os.environ.get("ANTHROPIC_API_KEY"):
+        return None
+    return Kuu(settings.plans, settings.premium_enabled, settings.trial_days,
+               model=settings.anthropic_fast_model or settings.anthropic_model,
+               daily_limit=settings.site_chat_daily_limit)
+
+
+def create_app(settings: Settings | None = None, bot: VividBot | None = None, run_async: bool = True,
+               kuu: Kuu | None = None) -> Flask:
     settings = settings or Settings()
     bot = bot or build_bot(settings)
     executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="vivid-msg") if run_async else None
@@ -109,6 +120,8 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     app = Flask("vivid")
     app.config["SETTINGS"] = settings
     app.config["BOT"] = bot
+    kuu = kuu or build_kuu(settings)
+    pages.show_chat = kuu is not None
 
     def valid_meta_signature(payload: bytes) -> bool:
         header = request.headers.get("X-Hub-Signature-256", "")
@@ -141,13 +154,36 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             abort(404)
         return send_from_directory(BRAND_DIR, f"vivid-icon-{size}.png", max_age=7 * 24 * 3600)
 
-    @app.get("/vivid-emoji.svg")
-    def artwork():
-        return send_from_directory(BRAND_DIR, request.path.lstrip("/"), mimetype="image/svg+xml", max_age=24 * 3600)
-
     @app.get("/kuu.jpg")
-    def kuu():
-        return send_from_directory(BRAND_DIR, "kuu.jpg", mimetype="image/jpeg", max_age=24 * 3600)
+    @app.get("/kuu-face.jpg")
+    def kuu_picture():
+        return send_from_directory(BRAND_DIR, request.path.lstrip("/"), mimetype="image/jpeg", max_age=24 * 3600)
+
+    @app.post("/kuu/ask")
+    def ask_kuu():
+        """One question for the website chatbot. Nothing people type here is saved or logged."""
+        if kuu is None:
+            abort(404)
+        if (request.content_length or 0) > 40_000:
+            abort(413)
+        data = request.get_json(silent=True)
+        question = data.get("question") if isinstance(data, dict) else None
+        history = data.get("history") if isinstance(data, dict) else None
+        if not isinstance(question, str) or not question.strip():
+            return jsonify(answer="Please type a question."), 400
+        if len(question) > MAX_QUESTION:
+            return jsonify(answer=f"That's a bit long for me. Please keep it under {MAX_QUESTION} characters."), 400
+        history = [t for t in history if isinstance(t, dict)] if isinstance(history, list) else []
+        visitor = (request.headers.get("CF-Connecting-IP")
+                   or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                   or request.remote_addr or "?")
+        try:
+            return jsonify(answer=kuu.answer(question.strip(), history, visitor))
+        except KuuBusy as exc:
+            return jsonify(answer=str(exc)), 429
+        except Exception as exc:
+            log.error("Kuu could not answer: %s", type(exc).__name__)
+            return jsonify(answer="Sorry, I can't answer right now. Please message VIVID on WhatsApp instead."), 503
 
     @app.get("/qr.svg")
     def qr_svg():
