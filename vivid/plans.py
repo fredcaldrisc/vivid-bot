@@ -41,12 +41,16 @@ class Plan:
             "Unlimited reminders on WhatsApp",
             "English or Twi, text or voice notes",
             "Keeps reminding you until you tap Done",
+            "Repeating reminders, snooze, and photos turned into reminders",
+            "Reminders for other people and your WhatsApp groups",
+            "Sticky notes in your own colours",
             "Done / Missed / Upcoming history",
         ]
         if self.sms_backups != 0:
             items.insert(3, f"{self.sms_text} when WhatsApp can't reach you")
         if self.key == PREMIUM:
-            items.append("Transcriber: voice notes and recordings to text, any Twi translated into English, as PDF or Word")
+            items.append("Transcriber: voice notes and recordings to text, any Twi translated into English, as PDF or Word, "
+                         "with study notes")
         return items
 
 

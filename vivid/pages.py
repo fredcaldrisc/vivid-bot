@@ -6,7 +6,7 @@ from html import escape
 
 from . import BOT_NAME, PRODUCT_NAME
 
-UPDATED = "7 November 2026"
+UPDATED = "21 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
 
 
@@ -143,6 +143,10 @@ def privacy_page() -> str:
   <li><b>Your WhatsApp number and profile name</b>, to know who a reminder belongs to and reply to you.</li>
   <li><b>Your reminders</b>: the messages you send (what, when, who) and the vivid description, as text or voice notes.</li>
   <li><b>Voice notes</b> you send as reminders, so we can play them back to you at the right time.</li>
+  <li><b>Sticky notes and transcripts</b> you ask us to keep, including translations and study notes.</li>
+  <li><b>Photos and recordings</b> you send for {BOT_NAME} to read or transcribe. We keep the reminders or the
+      transcript that come out of them, not the photo or recording itself.</li>
+  <li><b>Your settings</b>, such as your sticky-note theme and morning brief.</li>
   <li><b>Delivery and status information</b>: whether a reminder was delivered, read, marked Done or Missed.</li>
   <li><b>Subscription and payment records</b>: a payment reference and the dates your subscription is active.
       We never see or store your card or mobile-money details; the payment provider handles those.</li>
@@ -160,18 +164,18 @@ or use it for advertising.</p>
 <h2>Services that process your data for us</h2>
 <ul>
   <li><b>Meta (WhatsApp)</b> carries the messages between you and {BOT_NAME}.</li>
-  <li><b>Anthropic (Claude)</b> reads the text of your reminders to find the time and write the reminder message.</li>
+  <li><b>Anthropic (Claude)</b> reads the text of your messages to find the time and write reminders and notes,
+      reads the photos you send to find dates, and writes translations and study notes.</li>
   <li><b>GhanaNLP (Khaya)</b> may transcribe voice notes (English and Twi) to find the reminder time, and
       transcribes Twi recordings you send to the Premium transcriber.</li>
-  <li><b>OpenAI</b> transcribes English recordings you send to the Premium transcriber. Anthropic (Claude)
-      translates Twi transcripts into English.</li>
-  <li><b>Arkesel</b> sends SMS reminders when WhatsApp can't reach your phone.</li>
+  <li><b>OpenAI</b> transcribes recordings you send to the Premium transcriber.</li>
+  <li><b>Arkesel</b> receives your number and the reminder text to send an SMS when WhatsApp can't reach your phone.</li>
   <li><b>Paystack</b> processes subscription payments.</li>
   <li><b>Render</b> hosts the {BOT_NAME} server and its storage.</li>
 </ul>
 
 <h2>How long we keep it</h2>
-<p>Your reminders and voice notes are kept while you use {BOT_NAME}, so you can see your Done, Missed and
+<p>Your reminders, voice notes, sticky notes and transcripts are kept while you use {BOT_NAME}, so you can see your Done, Missed and
 Upcoming list. You can delete everything at any time (see below). Payment references are kept for our
 accounting records.</p>
 
@@ -191,14 +195,19 @@ def terms_page() -> str:
 <p>By using {BOT_NAME} you agree to these terms.</p>
 <h2>The service</h2>
 <p>{BOT_NAME} sends you reminders you create on WhatsApp, at the time you choose, and by SMS when WhatsApp
-can't reach your phone. Access requires an active {PRODUCT_NAME} subscription.</p>
+can't reach your phone. You need an active {PRODUCT_NAME} subscription, a free trial or a gift
+to set reminders. People you set reminders for don't need one.</p>
 <h2>Reminders are a help, not a guarantee</h2>
 <p>We work to deliver every reminder on time, but delivery depends on WhatsApp, mobile networks and your
 phone. Do not rely on {BOT_NAME} alone for anything where a missed reminder could cause harm, such as
 critical medication timing or emergencies.</p>
 <h2>Your content</h2>
 <p>You are responsible for the reminders and voice notes you send. Don't use {BOT_NAME} to store anything
-unlawful or to harass anyone.</p>
+unlawful or to harass anyone. Only set reminders for people who know you and are happy to get them; they can
+stop them at any time by sending <b>stop others</b>.</p>
+<h2>Automatic text can be wrong</h2>
+<p>{BOT_NAME} uses AI to read photos, transcribe and translate recordings, and write study notes. Check dates,
+names and figures before you rely on them.</p>
 <h2>Subscriptions</h2>
 <p>A subscription gives access for the period shown when you pay. You can stop at any time by not renewing.</p>
 <h2>Changes</h2>
@@ -214,8 +223,8 @@ def data_deletion_page() -> str:
 <ol>
   <li>Send <b>delete my data</b> to {BOT_NAME}.</li>
   <li>{BOT_NAME} explains what will be deleted. Reply <b>DELETE ALL</b> to confirm.</li>
-  <li>Your profile, all reminders (upcoming and past) and all saved voice notes are deleted immediately,
-      and {BOT_NAME} confirms on WhatsApp.</li>
+  <li>Your profile, all reminders (upcoming and past, including ones you set for others), groups, sticky notes,
+      transcripts and all saved voice notes are deleted immediately, and {BOT_NAME} confirms on WhatsApp.</li>
 </ol>
 <p>Payment references are kept for accounting records. If you can't use WhatsApp, {_contact_line()} and we
 will delete your data for you.</p>

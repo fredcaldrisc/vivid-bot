@@ -1683,3 +1683,18 @@ def test_group_falls_back_to_private_list_when_meta_refuses(env):
     webhook(client, text_msg("new group family"))
     group_event(client, {"groups": [{"type": "group_create", "request_id": "req-2", "errors": [{"code": 1}]}]})
     assert "Join *family*" in wa.last_text()
+
+
+def test_website_covers_current_features_and_legal_pages(env):
+    from vivid import site
+    client, _, _ = env
+    home = client.get("/").get_data(as_text=True)
+    shown = [n for _, names in site.FEATURE_GROUPS for n in names]
+    assert sorted(shown) == sorted(t.split(" ", 1)[1] for t, _ in site.FEATURES + [site.SMS_FEATURE])
+    assert all(name in home for name in shown) and "Study notes" in home
+    how = client.get("/how-it-works").get_data(as_text=True)
+    assert "remind Choir group" in how and "stop others" in how
+    privacy = client.get("/privacy").get_data(as_text=True)
+    assert "Sticky notes and transcripts" in privacy and "Photos and recordings" in privacy
+    assert "transcripts" in client.get("/data-deletion").get_data(as_text=True)
+    assert "free trial" in client.get("/terms").get_data(as_text=True)

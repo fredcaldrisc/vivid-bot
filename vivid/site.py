@@ -72,17 +72,35 @@ FEATURES = [
     ("🇬🇭 Ghana quick reminders", "ECG prepaid top-up, rent, school fees, DStv / GOtv, susu, hospital reviews, medicine, and birthdays with a ready-made message to send."),
     ("👥 Remind someone else", "“Remind Kofi to pay the rent on Friday 6pm.” Kofi accepts once, then gets the reminder on his own WhatsApp, and you hear when he's done it."),
     ("📢 Group reminders", "“Remind Choir group to rehearse Saturday 4pm.” At the right time VIVID hands you the message, and one tap posts it in any WhatsApp group you're in. Or make a VIVID group, and every member gets the reminder privately."),
-    ("🌅 Morning brief", "At 6am: today's reminders plus a Bible verse or a line of motivation, to start the day right."),
+    ("🌅 Morning brief", "Chat with VIVID the day before, and from 6am you get today's reminders plus a Bible verse or a line of motivation."),
     ("🎁 Invite & gift", "Get a free week for every friend who subscribes with your link, or buy VIVID as a gift for someone you care about."),
     ("🎨 Your colours", "Sticky notes in Kente, pastel or dark mode, or your university's colours: KNUST, UG, UCC, UEW, UDS, UMaT, UHAS, UENR, UPSA, ATU, KsTU and every other public university. Your name goes on every note."),
     ("👵🏾 Strict Auntie mode", "Need someone to chase you? Switch Auntie on and the nudges get personal: “Ei! You haven't done it yet?” Ayekoo when it's done."),
-    ("📊 Weekly report card", "Every Sunday evening: how many reminders you got done, your streak and a grade, as a picture made for your WhatsApp Status."),
+    ("📊 Weekly report card", "Send “report card” any time: how many reminders you got done, your streak and a grade, as a picture made for your WhatsApp Status."),
     ("📷 Photo to reminders", "Snap a lecture timetable, exam schedule, hospital appointment card, invitation or poster. VIVID finds every date and sets the reminders, weekly classes included."),
     ("😴 Easy snooze", "Not now? Reply “10 mins”, “later”, “tonight” or “tomorrow morning”, or tap a button, and VIVID reminds you again."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
 SMS_FEATURE = ("📶 SMS backup", "If WhatsApp can't reach your phone, VIVID texts you the reminder: up to 5 times on Standard, unlimited on Premium.")
-TRANSCRIBER_FEATURE = ("🎙️ Transcriber (Premium)", "Send voice notes or long recordings (lectures, meetings, interviews). VIVID types them out, hears any Twi and translates it into English, and gives you a PDF or Word document, plus study notes: summary, key points, practice questions and flashcards.")
+
+# The home page shows the features in these groups (by the words after the emoji).
+FEATURE_GROUPS = [
+    ("Reminders that work", ["Just WhatsApp", "English or Twi", "Text or voice notes", "Vivid descriptions",
+                             "Nudges until Done", "SMS backup", "Easy snooze", "Done, Missed, Upcoming"]),
+    ("Less typing", ["Photo to reminders", "Repeating reminders", "Ghana quick reminders", "Morning brief"]),
+    ("Family, friends and groups", ["Remind someone else", "Group reminders", "Invite & gift"]),
+    ("Notes and style", ["Sticky notes", "Your colours", "Strict Auntie mode", "Weekly report card"]),
+]
+
+
+def _feature_sections() -> str:
+    cards = {title.split(" ", 1)[1]: (title, text) for title, text in FEATURES + [SMS_FEATURE]}
+    html = []
+    for heading, names in FEATURE_GROUPS:
+        items = "\n".join(f'<li class="card"><h3>{cards[n][0]}</h3><p>{cards[n][1]}</p></li>' for n in names)
+        html.append(f'<h2>{heading}</h2>\n<ul class="cards">\n{items}\n</ul>')
+    return "\n\n".join(html)
+
 
 TRANSCRIBER_SECTION = f"""<h2 id="transcriber">🎙️ The transcriber <span class="tag">Premium</span></h2>
 <p>Voice notes, lectures, meetings, interviews: short or long, {BOT_NAME} turns them into text you can keep.
@@ -92,6 +110,7 @@ translates it into English and keeps the original too.</p>
   <li class="card"><h3>🎧 Any recording</h3><p>Send a voice note, or forward an audio file or video from another chat.</p></li>
   <li class="card"><h3>🇬🇭 Twi into English</h3><p>Twi is spotted automatically and translated into clear English, even when mixed with English.</p></li>
   <li class="card"><h3>📄 PDF or Word</h3><p>Every transcript comes as a PDF or a Word document, ready to save, print or share.</p></li>
+  <li class="card"><h3>🧠 Study notes</h3><p>One tap turns a lecture into a summary, key points, practice questions with answers, and flashcards.</p></li>
 </ul>
 <div class="chat" aria-label="Example of the transcriber">
   <div class="you">transcribe</div>
@@ -99,7 +118,7 @@ translates it into English and keeps the original too.</p>
   <div class="you">🎤 Voice note · 2:14</div>
   <div class="bot">📝 <b>Transcript #4: Family meeting on Saturday</b><br><i>Twi → English</i><br><br>
     Please, on Saturday we will all meet at grandma's house at 10 o'clock. Bring the receipts for the school fees…</div>
-  <div class="bot">Save transcript #4 as a file:<br><span class="pill">📄 PDF</span> <span class="pill">📝 Word document</span></div>
+  <div class="bot">Save transcript #4 as a file:<br><span class="pill">📄 PDF</span> <span class="pill">📝 Word document</span> <span class="pill">🧠 Study notes</span></div>
 </div>"""
 
 
@@ -121,19 +140,22 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}
 </div></section>"""
-    features = FEATURES[:5] + [SMS_FEATURE, TRANSCRIBER_FEATURE] + FEATURES[5:]
-    cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{d}</p></li>' for t, d in features)
-    main = f"""<h2>What {BOT_NAME} does</h2>
-<ul class="cards">
-{cards}
-</ul>
-
-<h2>Looks like this</h2>
+    main = f"""<h2>Looks like this</h2>
 <div class="chat" aria-label="Example WhatsApp conversation">
   <div class="you">Remind me to call mom at 6:30pm</div>
   <div class="bot">Got it ✅ Tell me the vivid description: what exactly should I remind you?</div>
   <div class="you">Ask her if she has taken her medication</div>
   <div class="bot">⏰ 6:30pm: Call Mom and ask her if she has taken her medication. Tap ✅ Done when you've done it.</div>
+</div>
+
+{_feature_sections()}
+
+<h2>Your whole group, one tap</h2>
+<div class="chat" aria-label="Example of a group reminder">
+  <div class="you">Remind Choir group to come for rehearsal Saturday 4pm</div>
+  <div class="bot">✅ <b>Choir</b> group<br>📝 Come for rehearsal<br>🕐 Saturday 4:00 PM</div>
+  <div class="bot">⏰ <b>Reminder</b><br>Time to remind <b>Choir</b>: come for rehearsal.<br>
+    📢 Tap to post it in Choir</div>
 </div>
 
 {TRANSCRIBER_SECTION}
@@ -171,9 +193,22 @@ def how_it_works_page(trial_days: int = 0) -> str:
       No need to say which language.</li>
   <li><b>Get the text.</b> {BOT_NAME} types it all out. If it hears Twi, it translates it into English and keeps
       the original as well.</li>
-  <li><b>Save it.</b> Tap <b>📄 PDF</b> or <b>📝 Word document</b> to get the transcript as a file.
+  <li><b>Save it.</b> Tap <b>📄 PDF</b> or <b>📝 Word document</b> to get the transcript as a file, or
+      <b>🧠 Study notes</b> for a summary, practice questions and flashcards.
       Send <b>stop</b> when you're done, and <b>transcripts</b> to see them all again.</li>
 </ol>
+
+<h2>Reminding other people</h2>
+<ul class="cards">
+  <li class="card"><h3>👥 One person</h3><p>Send “remind Kofi 0241234567 to pay rent Friday 6pm” and forward the
+      message {BOT_NAME} gives you. Kofi accepts once, for free. After that, just use the name.</p></li>
+  <li class="card"><h3>📢 Your WhatsApp group</h3><p>Send “remind Choir group to rehearse Saturday 4pm”. When it's
+      due, {BOT_NAME} sends you the message with a link. Tap it, pick the group, send.</p></li>
+  <li class="card"><h3>📋 A private list</h3><p>Send “new group choir” and share the link. Everyone who joins gets
+      your reminders in their own chat with {BOT_NAME}.</p></li>
+  <li class="card"><h3>🔕 Always their choice</h3><p>Anyone can send “stop others” to stop reminders set by
+      other people.</p></li>
+</ul>
 
 <h2>Handy commands</h2>
 <ul class="cards">
@@ -183,14 +218,14 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>notes from Monday 7 December</h3><p>Bring out the sticky notes from any day, week or month. “notes yesterday” works too.</p></li>
   <li class="card"><h3>10 mins · later · tomorrow morning</h3><p>Snooze the reminder you just got.</p></li>
   <li class="card"><h3>📷 a photo</h3><p>Send a timetable, appointment card or invitation and VIVID sets the reminders.</p></li>
-  <li class="card"><h3>remind Kofi 024… to …</h3><p>Set a reminder for someone else. <em>remind Choir group to …</em> for your WhatsApp groups.</p></li>
+  <li class="card"><h3>remind Kofi 024… to …</h3><p>Set a reminder for someone else. <b>groups</b> shows the groups you've made.</p></li>
   <li class="card"><h3>morning brief · invite · gift 024…</h3><p>Your 6am brief, free weeks for invites, and gifts.</p></li>
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
   <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it renews.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
-  <li class="card"><h3>premium</h3><p>Upgrade to Premium for unlimited SMS backup and the transcriber.</p></li>
+  <li class="card"><h3>premium</h3><p>See what Premium adds: unlimited SMS backup and the transcriber.</p></li>
   <li class="card"><h3>help</h3><p>Show the menu again.</p></li>
   <li class="card"><h3>delete my data</h3><p>Erase everything {BOT_NAME} holds about you.</p></li>
 </ul>
