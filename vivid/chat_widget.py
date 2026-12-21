@@ -62,15 +62,32 @@ HTML = """
     tips.hidden = true; input.value = ""; send.disabled = true;
     say("u", question);
     const wait = say("k", "Kuu is typing…");
-    let answer = "Sorry, I can't answer right now. Please check your connection and try again.";
+    const sorry = "Sorry, I can't answer right now. Please check your connection and try again.";
+    let answer = "", done = false;
     try {
       const r = await fetch("/kuu/ask", { method: "POST", headers: { "Content-Type": "application/json" },
                                           body: JSON.stringify({ question, history: history.slice(-8) }) });
-      const data = await r.json();
-      if (data.answer) answer = data.answer;
-      if (r.ok) history.push({ role: "user", text: question }, { role: "assistant", text: answer });
-    } catch (e) {}
-    wait.textContent = answer; log.scrollTop = log.scrollHeight; send.disabled = false; input.focus();
+      if (!r.ok) answer = (await r.json()).answer || "";
+      else {
+        // The answer arrives in pieces; show each one as it comes.
+        const reader = r.body.getReader(), decoder = new TextDecoder();
+        let rest = "";
+        for (;;) {
+          const { value, done: end } = await reader.read();
+          if (end) break;
+          const events = (rest + decoder.decode(value, { stream: true })).split("\\n\\n");
+          rest = events.pop();
+          for (const event of events) {
+            const data = JSON.parse(event.slice(6));
+            if (data.done) done = true;
+            if (data.text) { answer += data.text; wait.textContent = answer; log.scrollTop = log.scrollHeight; }
+          }
+        }
+        if (done) history.push({ role: "user", text: question }, { role: "assistant", text: answer });
+        else if (answer) answer += "… (I lost the connection. Please ask me again.)";
+      }
+    } catch (e) { if (answer) answer += "… (I lost the connection. Please ask me again.)"; }
+    wait.textContent = answer || sorry; log.scrollTop = log.scrollHeight; send.disabled = false; input.focus();
   }
   form.onsubmit = e => { e.preventDefault(); ask(input.value); };
   tips.onclick = e => { if (e.target.tagName === "BUTTON") ask(e.target.textContent); };

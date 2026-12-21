@@ -5,6 +5,7 @@ Run with ONE worker process (the scheduler lives inside it):
 """
 
 import hmac
+import json
 import logging
 import os
 import threading
@@ -179,12 +180,25 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
                    or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
                    or request.remote_addr or "?")
         try:
-            return jsonify(answer=kuu.answer(question.strip(), history, visitor))
+            pieces = kuu.answer(question.strip(), history, visitor)
         except KuuBusy as exc:
             return jsonify(answer=str(exc)), 429
         except Exception as exc:
             log.error("Kuu could not answer: %s", type(exc).__name__)
             return jsonify(answer=f"Sorry, I can't answer right now. Please try again soon, or email {pages.contact_email()}."), 503
+
+        def events():
+            try:
+                for piece in pieces:
+                    yield f"data: {json.dumps({'text': piece})}\n\n"
+                yield 'data: {"done": true}\n\n'
+            except Exception as exc:   # lost Claude halfway: the page tells the visitor
+                log.error("Kuu stopped halfway: %s", type(exc).__name__)
+            finally:
+                pieces.close()
+
+        return app.response_class(events(), mimetype="text/event-stream",
+                                  headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
     @app.get("/qr.svg")
     def qr_svg():

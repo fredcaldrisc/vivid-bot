@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import Iterator
 
 import anthropic
 
@@ -157,8 +158,11 @@ class Kuu:
                 return self.twi_model
             return self.model
 
-    def answer(self, question: str, history: list, visitor: str) -> str:
-        """Answers one question. Raises KuuBusy over the limits and anthropic errors if Claude can't be reached."""
+    def answer(self, question: str, history: list, visitor: str) -> Iterator[str]:
+        """Answers one question, piece by piece as Claude writes it.
+
+        Raises KuuBusy over the limits, and anthropic errors if Claude can't be reached, before the
+        first piece; so once this returns, there is an answer to show."""
         messages = []
         for turn in history[-MAX_HISTORY:]:
             role, text = turn.get("role"), str(turn.get("text", "")).strip()[:MAX_ANSWER_KEPT]
@@ -174,14 +178,32 @@ class Kuu:
         model = self._count(visitor, twi)
         if not self._slots.acquire(timeout=5):
             raise KuuBusy("I'm helping a few people right now. Please try again in a moment.")
+        pieces = self._write(model, messages)   # frees the slot when it ends or is closed
+        first = next(pieces)
+        return self._joined(first, pieces)
+
+    @staticmethod
+    def _joined(first: str, rest: Iterator[str]) -> Iterator[str]:
         try:
-            response = self.client.messages.create(
-                model=model, max_tokens=2500, system=self.system,
-                output_config={"effort": "low"}, messages=messages,
-            )
+            yield first
+            yield from rest
+        finally:
+            rest.close()
+
+    def _write(self, model: str, messages: list) -> Iterator[str]:
+        said = False
+        try:
+            # The rules and facts are the same every time: cached, Claude reads them faster and for less.
+            system = [{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}]
+            with self.client.messages.stream(model=model, max_tokens=2500, system=system,
+                                             output_config={"effort": "low"}, messages=messages) as stream:
+                for piece in stream.text_stream:
+                    piece = piece.replace("*", "")     # plain text only: no markdown bold
+                    if piece:
+                        said = True
+                        yield piece
+                refused = stream.get_final_message().stop_reason == "refusal"
+            if refused or not said:
+                yield (" " if said else "") + f"Sorry, I can't help with that one. I can answer questions about {BOT_NAME}."
         finally:
             self._slots.release()
-        text = "".join(b.text for b in response.content if b.type == "text").replace("**", "").strip()
-        if response.stop_reason == "refusal" or not text:
-            return f"Sorry, I can't help with that one. I can answer questions about {BOT_NAME}."
-        return text
