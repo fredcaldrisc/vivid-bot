@@ -49,7 +49,12 @@ CSS = """
   h2 { font-size: 1.2rem; margin-top: 2rem; }
   .updated, .muted { color: var(--muted); }
   .hero { background: #000; color: #fff; text-align: center; padding: 32px 0 40px; }
-  .hero img { width: 160px; height: 160px; }
+  .hero .welcome { display: flex; justify-content: center; align-items: flex-end; gap: 4%; margin-bottom: 20px; }
+  .hero .lady { width: min(42%, 270px); height: auto; }
+  .hero .welcome div { width: min(50%, 300px); }
+  .hero .emoji { width: 100%; height: auto; display: block; }
+  .hero .akwaaba { margin: 0 0 14px; padding: 6px 10px; border-radius: 18px 18px 18px 4px; background: #fff; color: #1d1d1f;
+                   font-size: clamp(1.15rem, 5vw, 1.7rem); font-weight: 800; }
   .hero h1 { font-size: 2rem; margin-top: 8px; }
   .hero p { color: #d6d6de; font-size: 1.1rem; max-width: 34em; margin: .5rem auto 1.25rem; }
   .grad { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }

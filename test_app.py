@@ -544,6 +544,21 @@ def test_logo_files_are_served(env):
         assert response.status_code == 200 and response.data[:8] == b"\x89PNG\r\n\x1a\n"
         response.close()
     assert client.get("/logo-999.png").status_code == 404
+    home = client.get("/").get_data(as_text=True)
+    for path in ("/vivid-emoji.svg", "/welcome-lady.svg"):
+        response = client.get(path)
+        assert response.status_code == 200 and response.mimetype == "image/svg+xml" and f'src="{path}"' in home
+        response.close()
+
+
+def test_welcome_is_plain_text_when_picture_fails(env, monkeypatch):
+    client, bot, wa = env
+
+    def broken(*a, **k):
+        raise RuntimeError("upload failed")
+    monkeypatch.setattr(wa, "upload_media", broken)
+    webhook(client, text_msg("hi"))
+    assert [m[0] for m in wa.sent] == ["text"] and "7-day free trial" in wa.sent[0][2]
 
 
 def test_standard_plan_gets_up_to_five_sms_backups(env):
@@ -712,6 +727,7 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
     welcome, sample = wa.sent[-2], wa.sent[-1]
     assert "7-day free trial" in welcome[2] and "No payment needed" in welcome[2]
     assert "Sticky notes" in welcome[2] and "*notes*" in welcome[2]
+    assert welcome[0] == "image" and len(welcome[2]) <= 1024            # lady + VIVID emoji, text beneath
     assert sample[0] == "image" and "sample sticky note" in sample[2]   # picture of a sample note
     user = bot.db.get_user(PHONE)
     assert bot.is_subscribed(user) and bot.on_trial(user)
@@ -742,8 +758,8 @@ def test_new_number_gets_free_trial_once(env, monkeypatch):
 def test_first_message_can_be_a_reminder_during_trial(env):
     client, bot, wa = env
     webhook(client, text_msg("Remind me to call mom at 6:30pm"))
-    texts = [m[2] for m in wa.sent if m[0] in ("text", "buttons")]
-    assert "7-day free trial" in texts[-2] and "Vivid description" in texts[-1]
+    texts = [m[2] for m in wa.sent]          # welcome picture, sample note, then the reminder question
+    assert "7-day free trial" in texts[0] and "Vivid description" in texts[-1]
 
 
 def test_paying_during_trial_keeps_remaining_days(env):

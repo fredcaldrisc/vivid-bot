@@ -141,6 +141,11 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             abort(404)
         return send_from_directory(BRAND_DIR, f"vivid-icon-{size}.png", max_age=7 * 24 * 3600)
 
+    @app.get("/vivid-emoji.svg")
+    @app.get("/welcome-lady.svg")
+    def artwork():
+        return send_from_directory(BRAND_DIR, request.path.lstrip("/"), mimetype="image/svg+xml", max_age=24 * 3600)
+
     @app.get("/qr.svg")
     def qr_svg():
         return app.response_class(site.whatsapp_qr("svg"), mimetype="image/svg+xml",

@@ -135,7 +135,11 @@ def _trial_text(trial_days: int) -> str:
 def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
     trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
     hero = f"""<section class="hero"><div class="wrap">
-  <img src="/logo-256.png" alt="{BOT_NAME} logo" width="160" height="160">
+  <div class="welcome">
+    <img class="lady" src="/welcome-lady.svg" alt="A smiling lady in kente, waving" width="450" height="630">
+    <div><p class="akwaaba">Akwaaba!</p>
+    <img class="emoji" src="/vivid-emoji.svg" alt="{BOT_NAME}, a smiling alarm clock" width="512" height="470"></div>
+  </div>
   <h1>Never forget <span class="grad">what matters</span>.</h1>
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}

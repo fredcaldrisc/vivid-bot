@@ -149,6 +149,9 @@ def fmt_time(dt: datetime) -> str:
     return f"{dt:%a %d %b} at {hour}:{dt:%M} {dt:%p}"
 
 
+WELCOME_PICTURE = Path(__file__).resolve().parent.parent / "brand" / "welcome.png"
+
+
 class VividBot:
     def __init__(
         self,
@@ -1424,7 +1427,7 @@ class VividBot:
         self.db.set_subscribed_until(phone, until, TRIAL)
         name = user.get("name")
         hello = f"👋 Hi {name.split()[0]}! Welcome to *{BOT_NAME}*." if name else f"👋 Welcome to *{BOT_NAME}*!"
-        self.say(
+        self._say_welcome(
             phone,
             f"{hello} I remind you of your plans at exactly the right time, in English or Twi, "
             "by text or voice note.\n\n"
@@ -1439,6 +1442,22 @@ class VividBot:
         )
         self._send_sample_note(phone)
         return True
+
+    def _say_welcome(self, phone: str, text: str) -> None:
+        """The welcome picture (lady waving + VIVID emoji) with the text beneath it; just the text if it fails."""
+        try:
+            media_id, uploaded = getattr(self, "_welcome_media", (None, None))
+            if not media_id or utcnow() - uploaded > timedelta(days=20):  # Meta keeps uploads for 30 days
+                media_id = self.wa.upload_media(WELCOME_PICTURE.read_bytes(), "image/png", filename="welcome.png")
+                self._welcome_media = (media_id, utcnow())
+            if len(text) <= 1024:
+                self.wa.send_image(phone, media_id, text)
+                return
+            self.wa.send_image(phone, media_id)
+        except Exception:
+            self._welcome_media = (None, None)
+            log.warning("Could not send the welcome picture", exc_info=True)
+        self.say(phone, text)
 
     def _send_sample_note(self, phone: str) -> None:
         """Shows a new user what a sticky note looks like. Skipped quietly if the picture fails."""
