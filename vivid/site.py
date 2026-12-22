@@ -63,13 +63,13 @@ def _cta() -> str:
 
 FEATURES = [
     ("💬 Just WhatsApp", "No app to install. Chat with VIVID like you chat with a friend."),
-    ("🇬🇭 English or Twi", "Write or speak in the language you're comfortable with."),
+    ("🌍 Ghana and Nigeria", "Write or speak in everyday English; in Ghana, Twi works too. Times follow your own country's clock."),
     ("🎙️ Text or voice notes", "Type it, or just talk. VIVID listens to your voice note and works out whether it's a reminder to set or a note to keep."),
     ("✨ Vivid descriptions", "Add the details that matter (who, where, why) so the reminder tells you exactly what to do."),
     ("👉 Nudges until Done", "VIVID keeps nudging you on WhatsApp until you tap Done, so nothing slips."),
     ("📌 Sticky notes", "Send anything you want to keep and VIVID saves it as a sticky note with the date and time. If it mentions a time, the reminder is set for you."),
     ("🔁 Repeating reminders", "“Every day at 8pm”, “every Monday”, “25th of every month”, “every year on 14 March”: set it once and VIVID keeps reminding."),
-    ("🇬🇭 Ghana quick reminders", "ECG prepaid top-up, rent, school fees, DStv / GOtv, susu, hospital reviews, medicine, and birthdays with a ready-made message to send."),
+    ("⚡ Quick reminders", "Electricity top-up, rent, school fees, DStv / GOtv, susu or ajo, hospital visits, medicine, and birthdays with a ready-made message to send."),
     ("👥 Remind someone else", "“Remind Kofi to pay the rent on Friday 6pm.” Kofi accepts once, then gets the reminder on his own WhatsApp, and you hear when he's done it."),
     ("📢 Group reminders", "“Remind Choir group to rehearse Saturday 4pm.” At the right time VIVID hands you the message, and one tap posts it in any WhatsApp group you're in. Or make a VIVID group, and every member gets the reminder privately."),
     ("🌅 Morning brief", "Chat with VIVID the day before, and from 6am you get today's reminders plus a Bible verse or a line of motivation."),
@@ -81,13 +81,13 @@ FEATURES = [
     ("😴 Easy snooze", "Not now? Reply “10 mins”, “later”, “tonight” or “tomorrow morning”, or tap a button, and VIVID reminds you again."),
     ("✅ Done, Missed, Upcoming", "Tap Done when it's done. Send “list” to see what's coming up, done and missed."),
 ]
-SMS_FEATURE = ("📶 SMS backup", "If WhatsApp can't reach your phone, VIVID texts you the reminder: up to 5 times on Standard, unlimited on Premium.")
+SMS_FEATURE = ("📶 SMS backup", "In Ghana, if WhatsApp can't reach your phone, VIVID texts you the reminder: up to 5 times on Standard, unlimited on Premium.")
 
 # The home page shows the features in these groups (by the words after the emoji).
 FEATURE_GROUPS = [
-    ("Reminders that work", ["Just WhatsApp", "English or Twi", "Text or voice notes", "Vivid descriptions",
+    ("Reminders that work", ["Just WhatsApp", "Ghana and Nigeria", "Text or voice notes", "Vivid descriptions",
                              "Nudges until Done", "SMS backup", "Easy snooze", "Done, Missed, Upcoming"]),
-    ("Less typing", ["Photo to reminders", "Repeating reminders", "Ghana quick reminders", "Morning brief"]),
+    ("Less typing", ["Photo to reminders", "Repeating reminders", "Quick reminders", "Morning brief"]),
     ("Family, friends and groups", ["Remind someone else", "Group reminders", "Invite & gift"]),
     ("Notes and style", ["Sticky notes", "Your colours", "Strict Auntie mode", "Weekly report card"]),
 ]
@@ -138,7 +138,7 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
   <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit with a {BOT_NAME} pin, arms folded" width="760" height="1000">
   <p class="says">Hello, my name is <b>Kuu</b>.</p>
   <div class="pitch"><h1>Never forget <span class="grad">what matters</span>.</h1>
-  <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.</p>
+  <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note. For Ghana 🇬🇭 and Nigeria 🇳🇬, in English (and Twi).</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}</div>
 </div></section>"""
     main = f"""<h2>Looks like this</h2>
@@ -163,21 +163,21 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
 
 <h2>Simple pricing</h2>
 <p>{_trial_text(trial_days) + " Then " if trial_days > 0 else ""}{_plans_summary(plans, premium_enabled)}.
-Pay with mobile money or card. <a href="/pricing">See pricing</a>.</p>
+Pay with mobile money or card in Ghana, or by card in Nigeria. <a href="/pricing">See pricing</a>.</p>
 {_cta()}"""
     return layout(f"{PRODUCT_NAME} on WhatsApp", main, hero)
 
 
 def how_it_works_page(trial_days: int = 0) -> str:
     new_here = (f"New here? Your first <b>{trial_days} days are free</b>, with no payment needed. After that, "
-                f"{BOT_NAME} sends you a link to subscribe with mobile money or card."
+                f"{BOT_NAME} sends you a link to subscribe with mobile money (Ghana) or card."
                 if trial_days > 0 else
-                f"New here? {BOT_NAME} sends you a link to subscribe with mobile money or card.")
+                f"New here? {BOT_NAME} sends you a link to subscribe with mobile money (Ghana) or card.")
     main = f"""<h1>How it works</h1>
 <p class="muted">Four steps, all inside WhatsApp.</p>
 <ol class="steps">
   <li><b>Say hi.</b> Open WhatsApp and message {BOT_NAME}. {new_here}</li>
-  <li><b>Tell {BOT_NAME} what, when and who.</b> Type it or send a voice note, in English or Twi.<br>
+  <li><b>Tell {BOT_NAME} what, when and who.</b> Type it or send a voice note.<br>
       <i>“Remind me to call driver Kwame on Friday 1pm.”</i></li>
   <li><b>Add the vivid description.</b> {BOT_NAME} asks for the details: what exactly to say, bring or do.
       You can answer by text or voice note.</li>
@@ -201,7 +201,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
 
 <h2>Reminding other people</h2>
 <ul class="cards">
-  <li class="card"><h3>👥 One person</h3><p>Send “remind Kofi 0241234567 to pay rent Friday 6pm” and forward the
+  <li class="card"><h3>👥 One person</h3><p>Send “remind Kofi 0241234567 to pay rent Friday 6pm” (Nigerian numbers work too) and forward the
       message {BOT_NAME} gives you. Kofi accepts once, for free. After that, just use the name.</p></li>
   <li class="card"><h3>📢 Your WhatsApp group</h3><p>Send “remind Choir group to rehearse Saturday 4pm”. When it's
       due, {BOT_NAME} sends you the message with a link. Tap it, pick the group, send.</p></li>
@@ -223,7 +223,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>morning brief · invite · gift 024…</h3><p>Your 6am brief, free weeks for invites, and gifts.</p></li>
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
-  <li class="card"><h3>ghana</h3><p>Quick reminders: ECG top-up, rent, school fees, DStv / GOtv, susu, birthdays and more.</p></li>
+  <li class="card"><h3>ghana · nigeria</h3><p>Quick reminders: electricity top-up, rent, school fees, DStv / GOtv, susu or ajo, birthdays and more.</p></li>
   <li class="card"><h3>status</h3><p>Check your plan and when it ends.</p></li>
   <li class="card"><h3>renew · auto-renew on · auto-renew off</h3><p>Pay for the next period, or let your card renew it. Stop whenever you like.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
@@ -275,6 +275,9 @@ def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0)
 <h2>How do I pay?</h2>
 <p>Message {BOT_NAME} on WhatsApp and reply <b>1</b>. {BOT_NAME} sends you a secure Paystack link where you pay
 with mobile money or card, and confirms on WhatsApp as soon as the payment goes through.</p>
+<h2>Can I pay from Nigeria?</h2>
+<p>Yes, by card. The price is in Ghana cedis (GHS); your bank converts it to naira, and may add its own charge. Your card
+must be allowed to pay abroad.</p>
 <h2>Can it renew by itself?</h2>
 <p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
 end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes
@@ -297,6 +300,9 @@ your plan runs to its end date. You can also
 <p>Message {BOT_NAME} on WhatsApp and reply <b>1</b> for {std.name} or <b>2</b> for {pre.name}. {BOT_NAME}
 sends you a secure Paystack link where you pay with mobile money or card, and confirms on WhatsApp as soon as
 the payment goes through. Already on {std.name}? Send <b>premium</b> to upgrade.</p>
+<h2>Can I pay from Nigeria?</h2>
+<p>Yes, by card. The price is in Ghana cedis (GHS); your bank converts it to naira, and may add its own charge. Your card
+must be allowed to pay abroad.</p>
 <h2>Can it renew by itself?</h2>
 <p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
 end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes

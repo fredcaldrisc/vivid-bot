@@ -118,10 +118,10 @@ def layout(title: str, main: str, hero: str = "") -> str:
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)} · {BOT_NAME}</title>
-<meta name="description" content="{BOT_NAME} reminds you on WhatsApp at exactly the right time, in English or Twi, by text or voice note.">
+<meta name="description" content="{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note. For Ghana and Nigeria.">
 <link rel="icon" type="image/png" href="/logo-64.png">
 <meta property="og:title" content="{BOT_NAME} · {PRODUCT_NAME}">
-<meta property="og:description" content="WhatsApp reminders in English or Twi, by text or voice note.">
+<meta property="og:description" content="WhatsApp reminders by text or voice note, for Ghana and Nigeria.">
 <meta property="og:image" content="{escape(_base_url())}/logo-256.png">
 <style>{CSS}{chat_widget.CSS if show_chat else ""}</style></head><body>
 <header class="top"><div class="wrap">
@@ -215,8 +215,8 @@ def terms_page() -> str:
     return _page("Terms of service", f"""
 <p>By using {BOT_NAME} you agree to these terms.</p>
 <h2>The service</h2>
-<p>{BOT_NAME} sends you reminders you create on WhatsApp, at the time you choose, and by SMS when WhatsApp
-can't reach your phone. You need an active {PRODUCT_NAME} subscription, a free trial or a gift
+<p>{BOT_NAME} sends you reminders you create on WhatsApp, at the time you choose. On Ghana numbers it also
+uses SMS when WhatsApp can't reach your phone. You need an active {PRODUCT_NAME} subscription, a free trial or a gift
 to set reminders. People you set reminders for don't need one.</p>
 <h2>Reminders are a help, not a guarantee</h2>
 <p>We work to deliver every reminder on time, but delivery depends on WhatsApp, mobile networks and your
@@ -232,6 +232,8 @@ names and figures before you rely on them.</p>
 <h2>Subscriptions</h2>
 <p>A subscription gives access for the period shown when you pay. If you paid once, it ends by itself
 unless you pay again.</p>
+<p>Prices are in Ghana cedis (GHS). If you pay with a card from another country, such as Nigeria, your bank converts
+the amount and may add its own charges.</p>
 <h2>Auto-renew</h2>
 <p>Auto-renew is optional and works with cards only. If you choose it when you pay, you allow us to take the same price
 from that card for each new period, shortly before the current one ends, until you stop it. We message you before every

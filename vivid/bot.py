@@ -18,6 +18,8 @@ import json
 import logging
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -30,13 +32,14 @@ from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
 from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
-from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, PRESETS
+from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, presets_for
 from .repeat import LABELS as REPEAT_LABELS, next_occurrence
 from .brief import line_for
 from .reportcard import Week, render_report_card
 from .themes import THEMES, UNIVERSITIES, find_theme
 from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
+from .countries import GHANA, country_of, find_phone
 from .payments import Paystack
 from .renewals import OFF_RE, ON_RE, Renewals
 from .plans import PREMIUM, STANDARD, build_plans, parse_choice
@@ -58,7 +61,8 @@ HELP_WORDS = {"help", "menu", "start", "hi", "hello", "hey", "boa me", "mmoa"}
 LIST_WORDS = {"list", "my reminders", "reminders", "history"}
 # Sharing: "remind Kofi 0241234567 to pay rent Friday 6pm", "remind choir to rehearse Saturday 4pm".
 OTHER_RE = re.compile(r"^remind\s+(?!me\b|myself\b|us\b)(.+?)\s+(?:to|that|about|of)\s+(.+)$", re.I)
-GH_PHONE_RE = re.compile(r"(?:\+?233|0)[\s-]?(\d{2})[\s-]?(\d{3})[\s-]?(\d{4})")
+# The country of the person VIVID is dealing with right now: sets the clock and the wording (see VividBot._as).
+CURRENT_COUNTRY: ContextVar = ContextVar("vivid_country", default=GHANA)
 ACCEPT_RE = re.compile(r"^(?:ok|okay|join|accept|yes)\s+vivid\s+([a-z0-9]{5})\b")
 REF_RE = re.compile(r"\(invite ([a-z0-9]{6})\)")
 NEW_GROUP_RE = re.compile(r"^(?:new|create|make|start)\s+(?:a\s+)?group\s+(?:called\s+)?(.+)$")
@@ -184,6 +188,7 @@ class VividBot:
         sms_every_minutes: int = 10,
         whatsapp_groups: bool = False,
         group_template: str = "",
+        sms_countries: tuple = ("233",),
     ):
         self.db = db
         self.wa = whatsapp
@@ -192,7 +197,8 @@ class VividBot:
         self.payments = payments
         self.renewals = Renewals(self, auto_renew)
         self.sms = sms or ArkeselSMS("")
-        self.tz = ZoneInfo(tz)
+        self.home_tz = ZoneInfo(tz)
+        self.sms_countries = tuple(sms_countries)
         self.audio_dir = Path(audio_dir)
         self.template_name = template_name
         self.template_lang = template_lang
@@ -213,6 +219,31 @@ class VividBot:
         self.english_asr = english_asr or OpenAITranscriber("")
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="vivid-work")  # pictures in parallel
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
+
+    # ---- whose clock and wording ----
+    @contextmanager
+    def _as(self, phone: str):
+        """Everything inside is said in this person's local time, with their country's wording."""
+        token = CURRENT_COUNTRY.set(country_of(phone))
+        try:
+            yield
+        finally:
+            CURRENT_COUNTRY.reset(token)
+
+    @property
+    def country(self):
+        return CURRENT_COUNTRY.get()
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return self.home_tz if self.country is GHANA else ZoneInfo(self.country.tz)
+
+    def _work(self, job, *args):
+        """Runs a job on another thread, for the same person."""
+        return self._pool.submit(copy_context().run, job, *args)
+
+    def _sms_reaches(self, phone: str) -> bool:
+        return self.sms.enabled and phone.startswith(self.sms_countries)
 
     # ------------------------------------------------------------------ inbound
     def handle_webhook(self, payload: dict) -> None:
@@ -254,7 +285,7 @@ class VividBot:
             return
         if hasattr(self.wa, "show_typing"):
             self.wa.show_typing(msg["id"])  # they see "typing…" straight away
-        with self._locks[phone]:
+        with self._locks[phone], self._as(phone):
             self._handle(phone, msg, name)
 
     def _handle(self, phone: str, msg: dict, name: str | None) -> None:
@@ -400,8 +431,9 @@ class VividBot:
             if plan.key == STANDARD and self.premium_enabled:
                 premium = self.plans[PREMIUM]
                 longer = f"{premium.days} days instead of {plan.days}, plus " if premium.days > plan.days else ""
-                upsell += (f"\n\nWant {longer}unlimited SMS backup when WhatsApp "
-                          f"can't reach you? Reply *premium* to upgrade ({premium.price_text} for {premium.days} days).")
+                extra = ("unlimited SMS backup when WhatsApp can't reach you" if self._sms_offered
+                         else "the transcriber (recordings to text)")
+                upsell += (f"\n\nWant {longer}{extra}? Reply *premium* to upgrade ({premium.price_text} for {premium.days} days).")
             self.say(phone, f"✅ Your *{plan.name}* subscription is active until {fmt_time(until)}.{upsell}")
             return
         if command in UPGRADE_WORDS:
@@ -418,7 +450,7 @@ class VividBot:
             return
         if command in GIFT_WORDS:
             self.say(phone, "🎁 *Gift VIVID* to someone: send *gift* and their WhatsApp number, e.g. "
-                            "*gift 0241234567*. You pay, they get "
+                            f"*gift {self.country.example.split()[1]}*. You pay, they get "
                             f"{self.plans[STANDARD].days} days of {PRODUCT_NAME}.")
             return
         if match := GIFT_RE.match(command):
@@ -480,8 +512,8 @@ class VividBot:
             self._send_report_card(phone, user)
             return
         if command in PRESET_MENU_WORDS:
-            self.wa.send_list(phone, "🇬🇭 *Quick reminders*: pick one, then tell me when.", "Choose",
-                              [(f"gh:{p.key}", p.title, p.description) for p in PRESETS])
+            self.wa.send_list(phone, f"{self.country.flag} *Quick reminders*: pick one, then tell me when.", "Choose",
+                              [(f"gh:{p.key}", p.title, p.description) for p in presets_for(self.country)])
             return
         if command in NOTES_WORDS:
             self._send_notes_list(phone)
@@ -771,7 +803,7 @@ class VividBot:
 
     def _send_notes_fast(self, phone: str, notes: list[dict], last_caption: str = "") -> None:
         """Draws and uploads all the notes at once, then sends them in order."""
-        ready = [self._pool.submit(self._note_pictures, n) for n in notes]
+        ready = [self._work(self._note_pictures, n) for n in notes]
         for i, (note, job) in enumerate(zip(notes, ready)):
             self._send_note(phone, note, last_caption if i == len(notes) - 1 else "", ready=job)
 
@@ -960,8 +992,9 @@ class VividBot:
                 else f"*{PRODUCT_NAME} {pre.name}*: {pre.price_text} for {pre.days} days.")
         self.say(phone, "🎙️ *Transcriber* is part of *Premium*.\n\n"
                         "Send or forward voice notes and recordings, short or long (lectures, meetings, "
-                        "interviews), in *English* or *Twi*. I turn them into text, translate Twi into English, "
-                        f"and give you a *PDF* or *Word* document.\n\n{tail}")
+                        "interviews)" + (", in *English* or *Twi*. I turn them into text, translate Twi into English, "
+                                        if self.country.twi else ". I turn them into text ")
+                        + f"and give you a *PDF* or *Word* document.\n\n{tail}")
 
     def _open_transcriber(self, phone: str, user: dict) -> None:
         if self.plan_of(user) != PREMIUM:
@@ -969,9 +1002,10 @@ class VividBot:
             return
         self.db.set_state(phone, "transcribe", {})
         self.say(phone, "🎙️ *Transcriber on.*\n\n"
-                        "Send or forward a voice note, audio file or video, short or long. Speak English, Twi or "
-                        "both: I type it all out, and when I hear Twi I translate it into English. "
-                        "Send as many as you like.\n\n"
+                        "Send or forward a voice note, audio file or video, short or long. "
+                        + ("Speak English, Twi or both: I type it all out, and when I hear Twi I translate it into "
+                           "English. " if self.country.twi else "I type it all out. ")
+                        + "Send as many as you like.\n\n"
                         "Send *stop* when you're finished.")
 
     def _transcribe_recording(self, phone: str, msg: dict) -> None:
@@ -991,7 +1025,7 @@ class VividBot:
         text, twi_engine_used = None, False
         if self.english_asr.enabled:
             text = self.english_asr.transcribe(content, mime, None)
-        if not text and self.asr.enabled:
+        if not text and self.asr.enabled and self.country.twi:
             text, twi_engine_used = self.asr.transcribe(content, mime, "tw"), True
         if not text:
             self.say(phone, "Sorry, I couldn't make out any speech in that recording. Please try again. 🙏")
@@ -1005,7 +1039,7 @@ class VividBot:
         language, title = ("tw" if twi_engine_used else "en"), ""
         try:
             found = self.ai.detect_language(text)
-            language, title = found.language, found.title
+            language, title = found.language if self.country.twi else "en", found.title
         except AIError:
             log.exception("Language detection failed")
         log.info("Transcribed a recording (%d chars, language %s)", len(text), language)
@@ -1110,7 +1144,7 @@ class VividBot:
 
     def _receive_casual(self, phone: str, msg: dict) -> None:
         voice = msg["type"] == "audio"
-        if voice and not (self.english_asr.enabled or self.asr.enabled):   # VIVID has no ears: ask
+        if voice and not (self.english_asr.enabled or (self.asr.enabled and self.country.twi)):   # VIVID has no ears: ask
             self.db.set_state(phone, "awaiting_time", {"task": "", "who": "", "casual_kind": "voice"})
             self.say(phone, "🎙️ Got it. ⏰ When? e.g. *6:30pm today*")
             return
@@ -1226,7 +1260,7 @@ class VividBot:
             vivid_text = None
             if draft.get("language") == "en" and self.english_asr.enabled:
                 vivid_text = self.english_asr.transcribe(content, audio_mime, None)
-            if not vivid_text and self.asr.enabled:
+            if not vivid_text and self.asr.enabled and self.country.twi:
                 vivid_text = self.asr.transcribe(content, audio_mime, draft.get("language", "tw"))
             vivid_kind = "voice"
         else:
@@ -1234,7 +1268,7 @@ class VividBot:
             vivid_kind = "text"
 
         # Draw and upload the calendar while Claude words the reminder.
-        calendar_job = self._pool.submit(self._calendar_media, due.astimezone(self.tz), task, "REMINDER")
+        calendar_job = self._work(self._calendar_media, due.astimezone(self.tz), task, "REMINDER")
         reminder_text = f"Time to {task}." if draft.get("language") != "tw" else f"Bere aso: {task}."
         if vivid_text:
             try:
@@ -1275,14 +1309,14 @@ class VividBot:
         )
 
     def _save_preset(self, phone: str, draft: dict, due) -> None:
-        """A quick reminder from the Ghana list: no vivid description needed."""
+        """A quick reminder from the ready-made list: no vivid description needed."""
         p = PRESETS_BY_KEY[draft["preset"]]
         who = draft.get("who") or ""
         task = p.task.replace("{who}", who or "them").strip()
         message = p.message
         if p.wish:
             try:
-                wish = self.ai.wish(p.wish, who)
+                wish = self.ai.wish(p.wish if self.country is GHANA else f"{p.wish} (in Nigeria)", who)
             except AIError:
                 wish = f"Happy {p.wish}{', ' + who if who else ''}! Wishing you many more years. 🎉"
             whose = f"{who}'s" if who else "a special"
@@ -1326,7 +1360,7 @@ class VividBot:
     def fire_due(self) -> int:
         reminders = self.db.claim_due(utcnow())
         for reminder in reminders:
-            with self._locks[reminder["phone"]]:
+            with self._locks[reminder["phone"]], self._as(reminder["phone"]):
                 self._fire(reminder)
         return len(reminders)
 
@@ -1416,7 +1450,7 @@ class VividBot:
             wait = self.nudge_first if r["nudge_count"] == 0 else self.nudge_interval
             if now - parse_iso(r["last_sent_at"]) < wait:
                 continue
-            with self._locks[r["phone"]]:
+            with self._locks[r["phone"]], self._as(r["phone"]):
                 if not self.db.claim_nudge(r["id"], r["nudge_count"]):
                     continue
                 try:
@@ -1456,7 +1490,7 @@ class VividBot:
         return count
 
     def _send_sms(self, r: dict | None) -> bool:
-        if not r or not self.sms.enabled:
+        if not r or not self._sms_reaches(r["phone"]):
             return False
         sent = r.get("sms_count") or 0
         allowed = self._sms_allowance(r)
@@ -1509,7 +1543,7 @@ class VividBot:
         hello = f"👋 Hi {name.split()[0]}! Welcome to *{BOT_NAME}*." if name else f"👋 Welcome to *{BOT_NAME}*!"
         self._say_welcome(
             phone,
-            f"{hello} I remind you of your plans at exactly the right time, in English or Twi, "
+            f"{hello} I remind you of your plans at exactly the right time, in {self.country.languages}, "
             "by text or voice note.\n\n"
             f"🎁 Your *{self.trial_days}-day free trial* has started (until {fmt_time(until.astimezone(self.tz))}). "
             "No payment needed.\n\n"
@@ -1558,8 +1592,14 @@ class VividBot:
     def _premium_line(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
         more = f" for {pre.days - std.days} more days" if pre.days > std.days else ""
-        return (f"Everything in {std.name}{more} + {pre.sms_text} when WhatsApp can't reach you "
-                "+ 🎙️ Transcriber (English and Twi recordings to text, PDF and Word)")
+        sms = f" + {pre.sms_text} when WhatsApp can't reach you" if self._sms_offered else ""
+        heard = "English and Twi recordings" if self.country.twi else "recordings"
+        return f"Everything in {std.name}{more}{sms} + 🎙️ Transcriber ({heard} to text, PDF and Word)"
+
+    @property
+    def _sms_offered(self) -> bool:
+        """SMS backup is only mentioned to people in countries it's switched on for."""
+        return self.country.prefix in self.sms_countries
 
     def _describe_premium(self, phone: str, subscribed: bool) -> None:
         """While Premium isn't on sale: describe it, without offering to buy it."""
@@ -1571,29 +1611,29 @@ class VividBot:
 
     def _plan_menu(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
+        note = f"\n_{self.country.price_note}_" if self.country.price_note else ""
         if not self.premium_enabled:
+            sms = f"   {std.sms_text} when WhatsApp can't reach you\n" if self._sms_offered else ""
             return (
                 f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
-                "   Reminders on WhatsApp (text or voice, English or Twi), repeated until you tap Done\n"
-                f"   {std.sms_text} when WhatsApp can't reach you\n\n"
+                f"   Reminders on WhatsApp (text or voice, {self.country.languages}), repeated until you tap Done\n"
+                f"{sms}\n"
                 f"✨ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
                 f"   {self._premium_line()}\n\n"
-                f"Reply *1* to subscribe to {std.name} (mobile money or card)."
+                f"Reply *1* to subscribe to {std.name} ({self.country.pay_ways}).{note}"
             )
         return (
             f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
-            f"   Reminders on WhatsApp, repeated until you tap Done. {std.sms_text}\n"
+            f"   Reminders on WhatsApp, repeated until you tap Done.{' ' + std.sms_text if self._sms_offered else ''}\n"
             f"2️⃣ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
-            f"   Everything in {std.name}"
-            + (f" for {pre.days - std.days} more days" if pre.days > std.days else "")
-            + f" + {pre.sms_text} when WhatsApp can't reach you\n\n"
-            "Reply *1* or *2* to get your payment link (mobile money or card)."
+            f"   {self._premium_line()}\n\n"
+            f"Reply *1* or *2* to get your payment link ({self.country.pay_ways}).{note}"
         )
 
     def _send_subscribe(self, phone: str, first_time: bool, trial_ended: bool = False) -> None:
         if first_time:
             intro = (f"👋 Welcome to *{BOT_NAME}*! I remind you of your plans at exactly the right time, "
-                     "in English or Twi, by text or voice note.")
+                     f"in {self.country.languages}, by text or voice note.")
         elif trial_ended:
             intro = (f"🎁 Your free trial of *{PRODUCT_NAME}* has ended. I hope I helped! "
                      "Subscribe to keep your reminders coming.")
@@ -1652,7 +1692,7 @@ class VividBot:
             return True
         except Exception:
             log.warning("Could not send an account message on WhatsApp", exc_info=True)
-        if not (sms and self.sms.enabled):
+        if not (sms and self._sms_reaches(phone)):
             return False
         try:
             plain = re.sub(r"[^\x20-\x7e]", "", text.replace("*", "")).strip()
@@ -1663,6 +1703,10 @@ class VividBot:
 
     def confirm_payment(self, reference: str, data: dict | None = None) -> bool:
         """Activates a paid plan, once per reference. `data`: Paystack's details (needed to save a card)."""
+        with self._as((self.db.get_payment(reference) or {}).get("phone", "")):
+            return self._confirm_payment(reference, data)
+
+    def _confirm_payment(self, reference: str, data: dict | None) -> bool:
         result = self.db.complete_payment(reference)
         if not result:
             return False
@@ -1714,9 +1758,9 @@ class VividBot:
         from .site import whatsapp_link
 
         number = None
-        if m := GH_PHONE_RE.search(who):
-            number = "233" + "".join(m.groups())
-            who = (who[:m.start()] + who[m.end():]).strip()
+        if found := find_phone(who):
+            number, start, end = found
+            who = (who[:start] + who[end:]).strip()
         label = re.sub(r"^(?:the|my|our)\s+", "", who.strip(), flags=re.I).strip() or (number or "")
         group = None if number else self.db.group_invite(phone, label)
         # "remind Choir group to ...": one of their own WhatsApp groups, which VIVID isn't in.
@@ -1730,7 +1774,7 @@ class VividBot:
             if len(label.split()) > 3:
                 return False      # e.g. "remind the whole office about..." without a number: treat normally
             self.say(phone, f"📱 What's *{label}*'s WhatsApp number? Send it like this:\n"
-                            f"_remind {label} 0241234567 to {rest}_\n\n"
+                            f"_remind {label} {self.country.example.split()[1]} to {rest}_\n\n"
                             f"Is it a WhatsApp group? Send: _remind {label} group to {rest}_")
             return True
         if number == phone:
@@ -1795,7 +1839,9 @@ class VividBot:
         self.say(phone, f"📨 Almost done. WhatsApp needs *{label}* to say yes once.\n"
                         "Forward the next message to them. When they tap the link and send, the reminder is on "
                         f"({when}).")
-        self.say(phone, f"Hi {label}! I've set a reminder for you on VIVID: *{task}* ({when}). "
+        with self._as(number):      # the message is for them: their clock
+            their_time = self.local_time(due)
+        self.say(phone, f"Hi {label}! I've set a reminder for you on VIVID: *{task}* ({their_time}). "
                         f"Tap to accept: {whatsapp_link(f'OK VIVID {code}')}")
         return True
 
@@ -1954,7 +2000,7 @@ class VividBot:
         code = self._ref_code(phone, user)
         self.say(phone, f"🎁 *Free week for you:* every friend who joins with your link and subscribes gives you "
                         f"*{self.referral_days} free days*. Forward the next message:")
-        self.say(phone, "I use VIVID to remind me of everything on WhatsApp, in English or Twi, even voice notes. "
+        self.say(phone, f"I use VIVID to remind me of everything on WhatsApp, in {self.country.languages}, even voice notes. "
                         f"Try it free: {whatsapp_link(f'Hi VIVID (invite {code})')}")
 
     def _note_referral(self, phone: str, user: dict, code: str) -> bool:
@@ -1975,16 +2021,18 @@ class VividBot:
         referrer = self.db.get_user(referrer_phone) or {"phone": referrer_phone}
         plan = self.plan_of(referrer) if referrer.get("plan") in self.plans else STANDARD
         until = self.extend_subscription(referrer_phone, days=self.referral_days, plan=plan)
+        with self._as(referrer_phone):
+            their_time = self.local_time(until)
         self._notify(referrer_phone, f"🎉 {self._first_name(user, 'Your friend')} subscribed with your link! "
                                      f"You got *{self.referral_days} free days*, now active until "
-                                     f"{fmt_time(until.astimezone(self.tz))}.")
+                                     f"{their_time}.")
 
     def _start_gift(self, phone: str, who: str, plan_key: str | None) -> None:
-        m = GH_PHONE_RE.search(who)
-        if not m:
-            self.say(phone, "🎁 Send their WhatsApp number, e.g. *gift 0241234567*.")
+        found = find_phone(who)
+        if not found:
+            self.say(phone, f"🎁 Send their WhatsApp number, e.g. *gift {self.country.example.split()[1]}*.")
             return
-        recipient = "233" + "".join(m.groups())
+        recipient = found[0]
         plan_key = PREMIUM if plan_key == "premium" and self.premium_enabled else STANDARD
         plan = self.plans[plan_key]
         if recipient == phone:
@@ -2009,7 +2057,9 @@ class VividBot:
         until = self.extend_subscription(recipient, plan=plan_key)
         buyer_name = self._first_name(self.db.get_user(buyer), "A friend")
         plan = self.plans.get(plan_key, self.plans[STANDARD])
-        note = f"{buyer_name} gifted you *{PRODUCT_NAME} {plan.name}*, active until {fmt_time(until.astimezone(self.tz))}"
+        with self._as(recipient):
+            note = f"{buyer_name} gifted you *{PRODUCT_NAME} {plan.name}*, active until {self.local_time(until)}"
+            languages = self.country.languages
         target = self.db.get_user(recipient) or {}
         last = parse_iso(target.get("last_inbound_at"))
         if last is not None and utcnow() - last < SERVICE_WINDOW:
@@ -2018,8 +2068,8 @@ class VividBot:
             self.db.set_user_field(recipient, "gift_note", note)
         self._notify(buyer, f"🎁 Paid! 0{recipient[3:]} now has VIVID until {fmt_time(until.astimezone(self.tz))}. "
                             "Forward the next message so they know:")
-        self._notify(buyer, f"🎁 I got you {PRODUCT_NAME}! It reminds you of anything on WhatsApp, in English "
-                            f"or Twi. Say hi to start: {whatsapp_link('Hi VIVID 🎁')}")
+        self._notify(buyer, f"🎁 I got you {PRODUCT_NAME}! It reminds you of anything on WhatsApp, in "
+                            f"{languages}. Say hi to start: {whatsapp_link('Hi VIVID 🎁')}")
 
     def _show_gift(self, phone: str, user: dict) -> None:
         self.db.set_user_field(phone, "gift_note", None)
@@ -2053,14 +2103,16 @@ class VividBot:
     def send_morning_briefs(self) -> int:
         """6–9am: the brief for everyone who switched it on, once a day. Free-form messages only reach people
         who chatted in the last 24 hours; for the others it waits for a template (MORNING_TEMPLATE)."""
-        now = self.now_local()
-        if not 6 <= now.hour < 9:
-            return 0
-        today = now.date()
-        sent = 0
-        for user in self.db.users_with_brief():
+        return sum(self._morning_brief(user) for user in self.db.users_with_brief())
+
+    def _morning_brief(self, user: dict) -> int:
+        with self._as(user["phone"]):
+            now = self.now_local()
+            if not 6 <= now.hour < 9:
+                return 0
+            today = now.date()
             if user.get("brief_date") == today.isoformat() or not self.is_subscribed(user):
-                continue
+                return 0
             self.db.set_user_field(user["phone"], "brief_date", today.isoformat())
             last = parse_iso(user.get("last_inbound_at"))
             text = self.morning_brief_text(user, today)
@@ -2070,11 +2122,11 @@ class VividBot:
                 elif self.morning_template:
                     self.wa.send_template(user["phone"], self.morning_template, self.template_lang, [text])
                 else:
-                    continue
-                sent += 1
+                    return 0
+                return 1
             except Exception:
                 log.exception("Could not send a morning brief")
-        return sent
+        return 0
 
     # ------------------------------------------------------------ look & feel
     def _look(self, phone: str) -> tuple[str | None, str | None]:
@@ -2084,10 +2136,11 @@ class VividBot:
 
     def _send_themes(self, phone: str) -> None:
         unis = ", ".join(u[1] for u in UNIVERSITIES)
+        home = self.country is GHANA
         self.say(phone, "🎨 *Sticky-note themes*\n"
                         "• *classic* (colourful) · *pastel* · *dark* · *kente*\n"
-                        f"🎓 *University colours:* {unis}\n\n"
-                        "Reply e.g. *theme kente* or *theme knust*. Your name goes on every note.")
+                        + (f"🎓 *University colours:* {unis}\n\n" if home else "\n")
+                        + f"Reply e.g. *theme kente* or *theme {'knust' if home else 'pastel'}*. Your name goes on every note.")
 
     def _set_theme(self, phone: str, user: dict, words: str) -> None:
         key = find_theme(words)
@@ -2136,24 +2189,28 @@ class VividBot:
     def send_weekly_reports(self) -> int:
         """Sunday from 7pm: a report card for everyone who chatted in the last 24 hours (pictures can only
         go out inside WhatsApp's 24-hour window) and had reminders this week. Once per week each."""
-        now = self.now_local()
-        if now.weekday() != 6 or now.hour < 19:
-            return 0
-        week_key = f"{now.isocalendar().year}-W{now.isocalendar().week:02d}"
-        sent = 0
-        for user in self.db.users_active_since(utcnow() - SERVICE_WINDOW):
+        if utcnow().weekday() != 6 and self.now_local().weekday() != 6:
+            return 0        # it's Sunday evening in Ghana and Nigeria on the same UTC day
+        return sum(self._weekly_report(user) for user in self.db.users_active_since(utcnow() - SERVICE_WINDOW))
+
+    def _weekly_report(self, user: dict) -> int:
+        with self._as(user["phone"]):
+            now = self.now_local()
+            if now.weekday() != 6 or now.hour < 19:
+                return 0
+            week_key = f"{now.isocalendar().year}-W{now.isocalendar().week:02d}"
             if user.get("report_week") == week_key or not self.is_subscribed(user):
-                continue
+                return 0
             self.db.set_user_field(user["phone"], "report_week", week_key)
             week = self._week(user["phone"], now)
             if not week.total:
-                continue
+                return 0
             try:
                 self._send_report_card(user["phone"], user, week)
-                sent += 1
+                return 1
             except Exception:
                 log.exception("Could not send a weekly report card")
-        return sent
+        return 0
 
     def say(self, phone: str, text: str) -> None:
         self.wa.send_text(phone, text)
@@ -2182,12 +2239,15 @@ class VividBot:
         # The general engine hears English best; when it turns out to be Twi, the Twi engine listens again.
         text = self.english_asr.transcribe(content, mime, None) if self.english_asr.enabled else None
         twi_engine_used = False
-        if not text and self.asr.enabled:
+        twi = self.country.twi and self.asr.enabled      # Nigerian speech never goes to the Twi engine
+        if not text and twi:
             text, twi_engine_used = self.asr.transcribe(content, mime), True
         if not text:
             return None
         result = self.ai.understand(text, self.now_local(), voice=True)
-        if result.language == "tw" and not twi_engine_used and self.asr.enabled:
+        if not self.country.twi:
+            result.language = "en"
+        if result.language == "tw" and not twi_engine_used and twi:
             if better := self.asr.transcribe(content, mime, "tw"):
                 try:
                     text, result, twi_engine_used = better, self.ai.understand(better, self.now_local(), voice=True), True
@@ -2242,27 +2302,31 @@ class VividBot:
         self.say(
             phone,
             f"{hello}I'm *{BOT_NAME}* ✨\n\n"
-            "1️⃣ Tell me *what*, *when* and *who* (type or voice note, English or Twi):\n"
+            "1️⃣ Tell me *what*, *when* and *who* (type or voice note, " + self.country.languages + "):\n"
             "   _Remind me to call driver Kwame on Friday 1pm_\n"
             "2️⃣ I'll ask for the *vivid description* with all the details.\n"
             "3️⃣ At that time I send it to you on WhatsApp, and keep nudging you until you tap *✅ Done*.\n"
-            + "   If your phone is offline, I also text you by SMS.\n"
+            + ("   If your phone is offline, I also text you by SMS.\n" if self._sms_offered else "")
             + "🔁 *Repeats:* _every day at 8pm_, _every Monday_, _25th of every month_, _every year on 14 March_.\n"
-            + "🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
-              "hospital reviews, birthdays and more.\n"
-            + "👥 *Others:* _remind Kofi 0241234567 to pay rent Friday 6pm_.\n"
+            + ("🇬🇭 *Quick reminders:* send *ghana* for ECG top-up, rent, school fees, DStv/GOtv, susu, "
+               if self.country is GHANA else
+               "🇳🇬 *Quick reminders:* send *nigeria* for electricity tokens, rent, school fees, DStv/GOtv, ajo, ")
+            + "hospital reviews, birthdays and more.\n"
+            + f"👥 *Others:* _remind {self.country.example} to pay rent Friday 6pm_.\n"
             + "📢 *Your WhatsApp groups:* _remind Choir group to rehearse Saturday 4pm_, then post it with one tap.\n"
             + "🌅 *morning brief*: your day at 6am with a Bible verse or motivation.\n"
-            + "🎁 *invite* friends for free days · *gift 0241234567* to buy VIVID for someone.\n"
-            + "🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "
-              "UHAS, ATU, UEW...).\n"
+            + "🎁 *invite* friends for free days · *gift " + self.country.example.split()[1] + "* to buy VIVID for someone.\n"
+            + ("🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "
+               "UHAS, ATU, UEW...).\n" if self.country is GHANA else
+               "🎨 *Themes:* send *themes*: Kente, pastel or dark.\n")
             + "👵🏾 *Strict Auntie:* send *auntie on* if you need someone to chase you. 📊 *report card* for your week.\n"
             + "😴 *Snooze:* reply *10 mins*, *later*, *tonight* or *tomorrow morning* to a reminder.\n"
             + "📷 *Photos:* send a timetable, appointment card, invitation or poster and I set the reminders.\n"
             + "📌 *Sticky notes:* send me anything to keep (meeting points, lists, ideas) and I save it as a "
               "sticky note. If it mentions a date or time, I set the reminder for you too.\n"
-            + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings in English, Twi or both; "
-              "I type them out, translate any Twi into English, and give you a PDF or Word document, plus "
+            + "🎙️ *Transcriber* (Premium): send *transcribe*, then voice notes or recordings; "
+            + ("I type them out, translate any Twi into English, " if self.country.twi else "I type them out ")
+            + "and give you a PDF or Word document, plus "
               "🧠 *study notes* (summary, key points, practice questions, flashcards).\n\n"
             + "Commands: *list* (Upcoming / Done / Missed) · *notes* · *note 3* · *download note 3* · "
               "*download notes* · *notes from Monday 7 December* · *delete note 3* · *done* · "

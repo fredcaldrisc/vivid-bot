@@ -50,11 +50,13 @@ class Renewals:
 
     def offer(self, phone: str, plan) -> None:
         """The choice shown after someone picks a plan."""
+        country = self.bot.country
+        note = f"\n\n_{country.price_note}_" if country.price_note else ""
         self.bot.wa.send_buttons(
             phone,
             f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days. How would you like to pay?\n\n"
             f"🔁 *Auto-renew* (card only): {plan.price_text} now, then every {plan.days} days until you stop it.\n"
-            "💵 *Pay once* (mobile money or card): nothing is taken again. I'll remind you before it ends.",
+            f"💵 *Pay once* ({country.pay_ways}): nothing is taken again. I'll remind you before it ends.{note}",
             [(f"pay:{plan.key}:auto", "🔁 Auto-renew"), (f"pay:{plan.key}:once", "💵 Pay once")],
         )
 
@@ -117,7 +119,7 @@ class Renewals:
     def run(self) -> None:
         now = utcnow()
         for user in self.db.users_to_renew(now + NOTICE_BEFORE, now - GIVE_UP_AFTER):
-            with self.bot._locks[user["phone"]]:
+            with self.bot._locks[user["phone"]], self.bot._as(user["phone"]):
                 try:
                     self._one(self.db.get_user(user["phone"]) or {}, now)
                 except Exception:
@@ -213,7 +215,8 @@ class Renewals:
         if (user.get("renew_tries") or 0) >= MAX_TRIES:
             self.forget(phone)
             self.bot.notify(phone, f"Your card payment for {PRODUCT_NAME} didn't go through after {MAX_TRIES} tries, so "
-                                   "auto-renew is off. Send renew to pay with mobile money or another card.", sms=True)
+                                   f"auto-renew is off. Send renew to pay with {'mobile money or ' * self.bot.country.twi}"
+                                   "another card.", sms=True)
         elif self.is_on(user):
             self.bot.notify(phone, f"Your card payment for {PRODUCT_NAME} didn't go through. I'll try again tomorrow, "
                                    "or send renew to pay another way.", sms=True)

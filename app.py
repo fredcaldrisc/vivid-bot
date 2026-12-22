@@ -82,6 +82,7 @@ def build_bot(settings: Settings) -> VividBot:
         sms_every_minutes=settings.sms_every_minutes,
         whatsapp_groups=settings.whatsapp_groups,
         group_template=settings.group_template,
+        sms_countries=settings.sms_countries,
         nudge_first_minutes=settings.nudge_first_minutes,
         nudge_interval_minutes=settings.nudge_interval_minutes,
         nudge_max_repeats=settings.nudge_max_repeats,

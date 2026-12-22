@@ -128,6 +128,19 @@ Any Python host with a **persistent disk** (Render with a disk, Railway volume, 
 - Move SQLite and the saved voice notes to Postgres and object storage (e.g. Supabase) so you can run more than one instance.
 - Users' voice notes are personal data. Tell subscribers they are stored, and delete them after delivery if you don't need them.
 
+## Ghana and Nigeria
+
+The country comes from the WhatsApp number (`vivid/countries.py`): +234 is Nigeria, anything else Ghana.
+
+| | Ghana | Nigeria |
+|---|---|---|
+| Clock | Africa/Accra | Africa/Lagos (1 hour ahead) |
+| Language | English or Twi | English |
+| Payment | Mobile money or card | Card only, in GHS (Paystack Ghana can't charge naira) |
+| SMS backup | Yes | Off until `SMS_COUNTRIES=233,234` |
+
+Nigerian cards need **international payments** switched on in the Paystack dashboard.
+
 ## Auto-renew
 
 People choose when they pay: **Auto-renew** (card only) or **Pay once** (mobile money or card). Paystack can't charge mobile money again without the customer approving it, so those subscribers get a reminder 2 days before their plan ends. Code: `vivid/renewals.py`.

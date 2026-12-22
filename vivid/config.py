@@ -106,6 +106,9 @@ class Settings:
 
     # SMS fallback (Arkesel)
     arkesel_api_key: str = field(default_factory=lambda: os.environ.get("ARKESEL_API_KEY", ""))
+    # Countries SMS backup is on for (dialling codes). Add 234 once Arkesel has approved a sender for Nigeria.
+    sms_countries: tuple = field(default_factory=lambda: tuple(
+        c.strip() for c in os.environ.get("SMS_COUNTRIES", "233").split(",") if c.strip()))
     sms_sender: str = field(default_factory=lambda: os.environ.get("SMS_SENDER_ID", "VIVID"))
     # A fired reminder not marked Done within this many minutes becomes Missed.
     missed_after_minutes: int = field(default_factory=lambda: int(os.environ.get("MISSED_AFTER_MINUTES", "120")))

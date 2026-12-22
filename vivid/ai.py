@@ -10,8 +10,10 @@ from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
 
-UNDERSTAND_SYSTEM = """You are the language engine of VIVID, a WhatsApp reminder assistant used in Ghana.
-Users write in English, Twi (Akan), or a mix of both, often casually and with typos.
+UNDERSTAND_SYSTEM = """You are the language engine of VIVID, a WhatsApp reminder assistant used in Ghana and Nigeria.
+Users write mostly in English, often casually and with typos. In Ghana (time zone Africa/Accra) they may also write
+Twi (Akan) or mix the two. In Nigeria (time zone Africa/Lagos) they may use Nigerian Pidgin ("abeg remind me make I
+call my mama by 6"): understand it, write title and task in plain English, and set language to "en".
 
 Read the user's message and extract:
 - intent: one of
@@ -116,7 +118,7 @@ class StudyNotes(BaseModel):
     flashcards: list[Flashcard]
 
 
-PHOTO_SYSTEM = """You are VIVID, a WhatsApp reminder assistant in Ghana. The user sent a photo or file: a lecture
+PHOTO_SYSTEM = """You are VIVID, a WhatsApp reminder assistant in Ghana and Nigeria. The user sent a photo or file: a lecture
 or exam timetable, hospital appointment card, wedding or funeral invitation, event poster, bill, school
 calendar, prescription, or similar. Find every dated or timed item the user would want to be reminded of.
 
@@ -147,7 +149,7 @@ class PhotoPlan(BaseModel):
 
 
 WISH_SYSTEM = """You write a short, warm WhatsApp message (1 to 3 sentences, one or two emojis) that the user
-can send on someone's birthday or anniversary. Ghanaian warmth is welcome (e.g. "Ayekoo", "God bless you",
+can send on someone's birthday or anniversary. Unless the occasion says Nigeria, Ghanaian warmth is welcome (e.g. "Ayekoo", "God bless you",
 "many more years"). Address the person by name if given; match the relationship (sister, mum, boss, wife).
 Reply with the message only."""
 

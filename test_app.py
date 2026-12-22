@@ -528,7 +528,7 @@ def test_website_pages_show_price_from_settings_and_whatsapp_link(tmp_path, monk
     client = create_app(settings, bot=bot, run_async=False).test_client()
 
     home = client.get("/").get_data(as_text=True)
-    assert "English or Twi" in home and "GHS 25.50" in home and "GHS 75" in home and "14 days" in home and "31 days" in home
+    assert "Nigeria" in home and "GHS 25.50" in home and "GHS 75" in home and "14 days" in home and "31 days" in home
     assert "https://wa.me/233201234567?text=" in home
     for link in ("/how-it-works", "/pricing", "/privacy", "/terms", "/data-deletion"):
         assert f'href="{link}"' in home
@@ -2163,3 +2163,139 @@ def test_voice_hint_is_only_sent_for_recordings():
     ai.understand("buy milk", datetime(2026, 12, 22, 9), voice=True)
     assert "voice recording" not in sent[0] and "voice recording" in sent[1]
     assert all(c.startswith("Current local time") and c.endswith("User message:\nbuy milk") for c in sent)
+
+
+NAIJA = "2348031234567"
+
+
+def from_nigeria(msg):
+    return {**msg, "from": NAIJA}
+
+
+def test_phone_numbers_of_both_countries():
+    from vivid.countries import find_phone
+    for text in ("08031234567", "0803 123 4567", "+234 803 123 4567", "2348031234567", "+234 0803-123-4567"):
+        assert find_phone(f"Emeka {text} abeg")[0] == NAIJA
+    for text in ("0241234567", "024 123 4567", "+233 24 123 4567", "233241234567"):
+        assert find_phone(f"Kofi {text}")[0] == "233241234567"
+    assert find_phone("Kofi 12345") is None and find_phone("room 080312345678901") is None
+
+
+def test_nigerian_user_gets_nigerian_time_and_english(env):
+    from datetime import datetime, timezone
+    client, bot, wa = env
+    clocks = []
+    real = bot.ai.understand
+
+    def understand(text, now, voice=False):
+        clocks.append(str(now.tzinfo))
+        return real(text, now).model_copy(update={"due_local": "2030-01-10T18:30"})
+    bot.ai.understand = understand
+    webhook(client, from_nigeria(text_msg("hi")))
+    welcome = wa.sent[-2][2]
+    assert "in English," in welcome and "Twi" not in welcome
+    webhook(client, from_nigeria(text_msg("Remind me to call mom at 6:30pm")))
+    assert "6:30 PM" in wa.last_text()
+    webhook(client, from_nigeria(text_msg("ask about her medication")))
+    assert "6:30 PM" in wa.last_text()
+    [r] = bot.db.pending_reminders(NAIJA)
+    assert parse_iso(r["due_at"]) == datetime(2030, 1, 10, 17, 30, tzinfo=timezone.utc)     # Lagos is UTC+1
+    webhook(client, text_msg("hi"))
+    webhook(client, text_msg("Remind me to call mom at 6:30pm"))
+    webhook(client, text_msg("ask about her medication"))
+    [r] = bot.db.pending_reminders(PHONE)
+    assert parse_iso(r["due_at"]).hour == 18 and clocks == ["Africa/Lagos", "Africa/Accra"]
+    assert str(bot.tz) == "Africa/Accra"                          # nobody's clock is left behind
+
+    webhook(client, from_nigeria(text_msg("help")))
+    assert "Twi" not in wa.last_text() and "susu" not in wa.last_text() and "SMS" not in wa.last_text()
+    assert "Emeka 08031234567" in wa.last_text()
+
+
+def test_nigerian_daily_reminder_keeps_its_local_hour_and_brief_comes_at_six(env):
+    from datetime import datetime, timezone
+    import vivid.bot as module
+    client, bot, wa = env
+    bot.extend_subscription(NAIJA)
+    bot.db.touch_inbound(NAIJA)
+    bot.db.add_reminder(phone=NAIJA, task="pray", vivid_kind="text", vivid_text=None, reminder_text="Time to pray.",
+                        due_at=iso(utcnow() - timedelta(minutes=1)), repeat="daily")
+    bot.fire_due()
+    [nxt] = bot.db.pending_reminders(NAIJA)
+    assert timedelta(hours=23, minutes=58) < parse_iso(nxt["due_at"]) - utcnow() < timedelta(hours=24)
+
+    bot.db.set_user_field(NAIJA, "brief", "motivation")
+    bot.extend_subscription(PHONE)
+    bot.db.touch_inbound(PHONE)
+    bot.db.set_user_field(PHONE, "brief", "motivation")
+    real, five = module.utcnow, utcnow().replace(hour=5, minute=10)
+    if five > real():
+        five -= timedelta(days=1)
+    module.utcnow = lambda: five
+    try:
+        assert bot.send_morning_briefs() == 1 and wa.sent[-1][1] == NAIJA      # 6:10 in Lagos, 5:10 in Accra
+    finally:
+        module.utcnow = real
+
+
+def test_nigerian_pays_by_card_only_and_gets_no_sms(env, monkeypatch):
+    from types import SimpleNamespace as N
+    from vivid import payments
+    client, bot, wa = env
+    sent = []
+    monkeypatch.setattr(payments.requests, "post", lambda url, json, headers, timeout: sent.append(json) or N(
+        status_code=200, json=lambda: {"data": {"authorization_url": "https://pay.example/x"}}))
+    webhook(client, from_nigeria(text_msg("hi")))
+    webhook(client, from_nigeria(text_msg("1")))
+    assert "Pay once* (card)" in wa.last_text() and "naira" in wa.last_text() and "mobile money" not in wa.last_text()
+    webhook(client, from_nigeria(tap("pay:standard:once")))
+    assert sent[-1]["channels"] == ["card"] and sent[-1]["currency"] == "GHS"
+    bot.db._exec("UPDATE users SET subscribed_until = ?", (iso(utcnow() - timedelta(minutes=1)),))
+    webhook(client, from_nigeria(text_msg("hello")))
+    assert "naira" in wa.last_text() and "SMS" not in wa.last_text() and "mobile money" not in wa.last_text()
+
+    bot.extend_subscription(NAIJA)
+    wa.fail = True
+    bot.db.add_reminder(phone=NAIJA, task="x", vivid_kind="text", vivid_text=None, reminder_text="x",
+                        due_at=iso(utcnow() - timedelta(minutes=1)))
+    bot.fire_due()
+    assert wa.sms.sent == []
+    bot.sms_countries = ("233", "234")
+    bot.db.add_reminder(phone=NAIJA, task="y", vivid_kind="text", vivid_text=None, reminder_text="y",
+                        due_at=iso(utcnow() - timedelta(minutes=1)))
+    bot.fire_due()
+    assert [p for p, _ in wa.sms.sent] == [NAIJA]
+
+
+def test_nigerian_quick_reminders_and_voice_notes(env):
+    from vivid.presets import NIGERIA_PRESETS, PRESETS
+    client, bot, wa = env
+    assert len(NIGERIA_PRESETS) <= 10 and all(len(p.title) <= 24 and len(p.description) <= 72
+                                              for p in NIGERIA_PRESETS + PRESETS)
+    lists = []
+    wa.send_list = lambda to, text, button, rows: lists.append((text, [r[0] for r in rows]))
+    bot.extend_subscription(NAIJA)
+    webhook(client, from_nigeria(text_msg("nigeria")))
+    assert "🇳🇬" in lists[-1][0] and "gh:ng_ajo" in lists[-1][1] and "gh:susu" not in lists[-1][1]
+    webhook(client, from_nigeria(tap("gh:ng_ajo")))
+    webhook(client, from_nigeria(text_msg("6pm")))
+    assert bot.db.pending_reminders(NAIJA)[0]["task"] == "pay ajo contribution"
+
+    bot.english_asr, bot.asr = FakeSpeech("abeg keep this"), FakeSpeech("unused")
+    bot.ai.understand = lambda text, now, voice=False: Understanding(
+        intent="note", title="Keep", task="", who="", due_local="", language="tw")     # mistaken for Twi
+    webhook(client, from_nigeria(voice_msg()))
+    assert bot.asr.calls == [] and bot.db.get_note(NAIJA, 1)["body"] == "abeg keep this"
+
+
+def test_ghanaian_can_remind_and_gift_a_nigerian(env, monkeypatch):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    bot.ai.understand = lambda text, now, voice=False: Understanding(
+        intent="reminder", title="Rent", task="pay rent", who="", due_local="2030-01-10T18:00", language="en")
+    webhook(client, text_msg("remind Emeka 08031234567 to pay rent 10 January 2030 6pm"))
+    mine, theirs = wa.sent[-2][2], wa.sent[-1][2]
+    assert "6:00 PM" in mine and "7:00 PM" in theirs              # the invitation shows Emeka's own time
+    monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan, gift_to=None: ("g1", f"https://pay/{gift_to}"))
+    webhook(client, text_msg("gift 08031234567"))
+    assert f"https://pay/{NAIJA}" in wa.last_text() and "for 08031234567" in wa.last_text()

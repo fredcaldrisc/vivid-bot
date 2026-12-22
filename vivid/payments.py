@@ -1,4 +1,4 @@
-"""Subscriptions via Paystack (cards and Ghana mobile money)."""
+"""Subscriptions via Paystack (cards, and mobile money in Ghana). Every price is in cedis."""
 
 import hashlib
 import hmac
@@ -8,6 +8,7 @@ import uuid
 import requests
 
 from . import PRODUCT_NAME
+from .countries import NIGERIA, country_of
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +40,9 @@ class Paystack:
             "metadata": {"phone": phone, "product": PRODUCT_NAME, "plan": plan.key,
                          **({"gift_to": gift_to} if gift_to else {})},
         }
-        if auto:
+        if auto or country_of(phone) is NIGERIA:      # Ghana mobile money is no use in Nigeria
             payload["channels"] = ["card"]
+        if auto:
             payload["metadata"]["auto_renew"] = True
         if self.callback_url:
             payload["callback_url"] = self.callback_url

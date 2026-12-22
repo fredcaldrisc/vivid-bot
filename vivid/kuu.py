@@ -49,7 +49,7 @@ def is_twi(text: str) -> bool:
 
 
 RULES = """You are {name}, the friendly assistant on the website of {bot} ({product}), a WhatsApp reminder
-service in Ghana. You are an AI assistant; say so if anyone asks whether you are a person.
+service for Ghana and Nigeria. You are an AI assistant; say so if anyone asks whether you are a person.
 
 Your only job is to answer visitors' questions about {bot}: what it does, how to use it, prices, payment, the
 free trial, privacy and getting help. You cannot set reminders, take payments, look up accounts or change
@@ -64,7 +64,7 @@ How to answer:
 - When someone needs a person (a complaint, a payment problem, a refund, a business or partnership enquiry, or
   anything the facts don't cover), give the email address {email}. WhatsApp is answered by the {bot} bot, not by
   a person, so never say that a team or a person will reply there. Mention the email only when it is needed.
-- Answer in the language of the question: English, or Twi if they write in Twi.
+- Answer in English. Only if they write in Twi, answer in Twi. To Nigerian Pidgin, answer in simple English.
 - In Twi, write everyday Asante Twi the way people in Ghana really speak and text it: short, simple, correct
   sentences with ɛ and ɔ. Think of what a Ghanaian would say; never translate word for word from English. Keep the
   English words Ghanaians normally use (WhatsApp, reminder, free, email, app, mobile money, plan) and keep things
@@ -94,7 +94,11 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
         lines.append(f"- To subscribe: message {BOT_NAME} on WhatsApp and reply 1 for {std.name}. {std.name} is the "
                      f"plan people can buy at the moment; {pre.name} can't be bought right now.")
     lines += [
-        "- Payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no "
+        f"- {BOT_NAME} is for WhatsApp numbers in Ghana (+233) and Nigeria (+234). Reminders follow the clock of the "
+        "person's own country. It works mainly in English; Twi is also understood in Ghana.",
+        "- In Nigeria: payment is by card only. The price is in Ghana cedis (GHS) and the person's bank converts it to "
+        "naira, so never state a naira price. The card must be allowed to pay abroad. SMS backup is for Ghana numbers only.",
+        "- In Ghana, payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no "
         "contract. When paying, people choose: \"Pay once\" (mobile money or card; the plan simply ends unless they pay "
         "again) or \"Auto-renew\" (the same amount is taken from their card at the end of each period until they stop it).",
         "- Auto-renew works with cards only, not mobile money, because mobile money must be approved on the phone each "
@@ -103,7 +107,7 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
         f"- Getting started: message {BOT_NAME} on WhatsApp (+{site.whatsapp_number()}), say hi, then type or record a "
         "reminder such as \"Remind me to call mom at 6:30pm\". No app to install.",
         "- Useful things to send: \"list\", \"done\", \"cancel 3\", \"notes\", \"groups\", \"themes\", \"status\", "
-        "\"help\", \"morning brief\", \"invite\", \"report card\", \"ghana\".",
+        "\"help\", \"morning brief\", \"invite\", \"report card\", \"ghana\" or \"nigeria\" (quick reminders).",
         f"- Someone reminded by another person accepts once, for free, and can send \"stop others\" to stop.",
         f"- {BOT_NAME} can't be added to an existing WhatsApp group. For those, the organiser gets the reminder with a "
         "link and posts it in the group with one tap.",
