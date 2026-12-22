@@ -95,7 +95,7 @@ class FakeSMS:
 class FakeAI:
     """Pretends to be Claude: due time is always 2 hours from now."""
 
-    def understand(self, text, now_local):
+    def understand(self, text, now_local, voice=False):
         due = (now_local + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
         if text.lower().startswith("note:"):
             dated = "friday" in text.lower()
@@ -2074,3 +2074,92 @@ def test_website_explains_auto_renew(env):
     assert "auto-renew off" in pricing and "cards only" in pricing and "for 30 days" in pricing and "20 days" not in pricing
     assert "cards only" in client.get("/terms").get_data(as_text=True)
     assert "last four digits" in client.get("/privacy").get_data(as_text=True)
+
+
+def test_voice_note_without_instructions_becomes_a_note(env):
+    client, bot, wa = env
+    bot.english_asr, bot.asr = FakeSpeech("note: truck plates GT 1234"), FakeSpeech("unused")
+    bot.extend_subscription(PHONE)
+    webhook(client, voice_msg())
+    assert "Saved as sticky note #1" in wa.last_text() and "When?" not in wa.last_text()
+    assert bot.db.get_note(PHONE, 1)["body"] == "note: truck plates GT 1234" and bot.asr.calls == []
+    assert bot.db.get_user(PHONE)["state"] == "idle"
+
+    bot.english_asr.text = "note: board meeting friday"          # mentions a date: reminder set as well
+    webhook(client, {"from": PHONE, "id": "wamid.doc-audio", "type": "document",
+                     "document": {"id": "media-7", "mime_type": "audio/mpeg", "filename": "a.mp3"}})
+    assert "sticky note #2" in wa.last_text() and len(bot.db.pending_reminders(PHONE)) == 1
+
+
+def test_voice_note_that_is_a_reminder_goes_on_as_one(env):
+    client, bot, wa = env
+    bot.english_asr = FakeSpeech("remind me to call mom at 6:30pm")
+    bot.extend_subscription(PHONE)
+    webhook(client, voice_msg())
+    assert "call mom" in wa.last_text() and "Vivid description" in wa.last_text()
+    webhook(client, voice_msg())                                  # described by voice, in English
+    [reminder] = bot.db.pending_reminders(PHONE)
+    assert reminder["vivid_text"] == "remind me to call mom at 6:30pm" and "medication" in reminder["reminder_text"]
+
+
+def test_twi_voice_note_is_heard_again_by_the_twi_engine(env):
+    client, bot, wa = env
+    bot.english_asr, bot.asr = FakeSpeech("kai me na me fre me maame"), FakeSpeech("Kae me na memfrɛ me maame")
+    seen = []
+
+    def understand(text, now, voice=False):
+        seen.append((text, voice))
+        return Understanding(intent="note", title="Maame", task="", who="", due_local="", language="tw")
+    bot.ai.understand = understand
+    bot.extend_subscription(PHONE)
+    webhook(client, voice_msg())
+    assert seen == [("kai me na me fre me maame", True), ("Kae me na memfrɛ me maame", True)]
+    assert bot.db.get_note(PHONE, 1)["body"] == "Kae me na memfrɛ me maame"
+
+
+def test_unclear_voice_note_shows_what_was_heard_and_asks(env):
+    client, bot, wa = env
+    bot.english_asr = FakeSpeech("the blue one")
+    bot.extend_subscription(PHONE)
+    webhook(client, voice_msg())
+    assert "I heard: _the blue one_" in wa.last_text() and [b[0] for b in wa.sent[-1][3]] == ["vn:note", "vn:remind"]
+    webhook(client, tap("vn:note"))
+    assert bot.db.get_note(PHONE, 1)["body"] == "the blue one"
+    webhook(client, tap("vn:note"))                               # tapped twice: not saved twice
+    assert "send that recording again" in wa.last_text() and bot.db.get_note(PHONE, 2) is None
+    webhook(client, voice_msg())
+    webhook(client, tap("vn:remind"))
+    assert "When?" in wa.last_text()
+    webhook(client, text_msg("6:30pm"))
+    assert "the blue one" in wa.last_text() and "Vivid description" in wa.last_text()
+    webhook(client, text_msg("cancel"))
+
+    bot.english_asr.text = None                                   # silence or noise
+    webhook(client, voice_msg())
+    assert "couldn't make out any words" in wa.last_text() and bot.db.get_user(PHONE)["state"] == "idle"
+
+
+def test_long_recording_is_a_transcript_on_premium_and_a_short_note_on_standard(env):
+    client, bot, wa = _transcriber_bot(env, heard="note: " + "today we study cells " * 300)
+    bot.extend_subscription(PHONE)
+    webhook(client, voice_msg())
+    body = bot.db.get_note(PHONE, 1)["body"]
+    assert len(body) < 2700 and body.endswith("Full transcripts are part of Premium.)")
+    bot.extend_subscription(PHONE, plan="premium")
+    webhook(client, voice_msg())
+    assert len(bot.db.list_transcripts(PHONE)) == 1 and bot.db.get_note(PHONE, 2) is None
+
+
+def test_voice_hint_is_only_sent_for_recordings():
+    from datetime import datetime
+    from types import SimpleNamespace as N
+    from vivid.ai import ReminderAI
+    sent = []
+    answer = Understanding(intent="note", title="x", task="", who="", due_local="", language="en")
+    client = N(messages=N(parse=lambda **k: sent.append(k["messages"][0]["content"])
+                          or N(stop_reason="end_turn", parsed_output=answer)))
+    ai = ReminderAI(client=client)
+    ai.understand("buy milk", datetime(2026, 12, 22, 9))
+    ai.understand("buy milk", datetime(2026, 12, 22, 9), voice=True)
+    assert "voice recording" not in sent[0] and "voice recording" in sent[1]
+    assert all(c.startswith("Current local time") and c.endswith("User message:\nbuy milk") for c in sent)

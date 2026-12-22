@@ -6,7 +6,7 @@ from html import escape
 
 from . import BOT_NAME, PRODUCT_NAME, chat_widget
 
-UPDATED = "21 December 2026"
+UPDATED = "22 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
 show_chat = False  # set by create_app when Kuu can answer
 
@@ -187,9 +187,9 @@ or use it for advertising.</p>
   <li><b>Anthropic (Claude)</b> reads the text of your messages to find the time and write reminders and notes,
       reads the photos you send to find dates, and writes translations and study notes. It also answers questions put to Kuu
       on the website.</li>
-  <li><b>GhanaNLP (Khaya)</b> may transcribe voice notes (English and Twi) to find the reminder time, and
-      transcribes Twi recordings you send to the Premium transcriber.</li>
-  <li><b>OpenAI</b> transcribes recordings you send to the Premium transcriber.</li>
+  <li><b>OpenAI</b> turns the voice notes and recordings you send into text, so {BOT_NAME} can tell whether you want
+      a reminder or a note, and for the Premium transcriber.</li>
+  <li><b>GhanaNLP (Khaya)</b> does the same when you speak Twi.</li>
   <li><b>Arkesel</b> receives your number and the reminder text to send an SMS when WhatsApp can't reach your phone.</li>
   <li><b>Paystack</b> processes subscription payments.</li>
   <li><b>Render</b> hosts the {BOT_NAME} server and its storage.</li>

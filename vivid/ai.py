@@ -42,6 +42,17 @@ Read the user's message and extract:
 If a date is given with no time, use 08:00. If a date (day and month) has already passed this year, use
 next year."""
 
+VOICE_HINT = """This message is the transcript of a voice recording. People often forget to say what they want
+done with a recording, so work it out from what they say:
+- "reminder": they ask to be reminded, or they talk about something they themselves must do at a stated
+  time ("I have to pick up the kids at 3", "call the plumber tomorrow morning").
+- "note": everything else worth keeping: ideas, lists, things to buy, meeting or class points, information,
+  a message or story, an event, or something to do with no time mentioned. When unsure, choose "note".
+- "chat": only when there is nothing to keep (a greeting, a test, a question to VIVID, a few stray words).
+Speech recognition may have written Twi as if it were English, with misspelt or odd-looking words (e.g.
+"mepa wo kyew", "kae me", "me pe se", "enne", "okyena"): then language is "tw", even if you can't follow
+all of it."""
+
 REWRITE_SYSTEM = """You are VIVID, a WhatsApp reminder assistant. A user has saved a detailed ("vivid")
 description of something they want to be reminded about. Rewrite it as the reminder message
 VIVID will send them at the moment it is due, in reporting form, addressed to the user.
@@ -200,10 +211,12 @@ class ReminderAI:
             raise AIError(f"Claude returned no usable output (stop_reason={response.stop_reason})")
         return response.parsed_output
 
-    def understand(self, text: str, now_local: datetime) -> Understanding:
+    def understand(self, text: str, now_local: datetime, voice: bool = False) -> Understanding:
+        """`voice`: the text is a transcript, whose speaker may not have said what they want."""
         content = (
             f"Current local time: {now_local.strftime('%A %Y-%m-%d %H:%M')} ({now_local.tzinfo})\n\n"
-            f"User message:\n{text}"
+            + (f"{VOICE_HINT}\n\n" if voice else "")
+            + f"User message:\n{text}"
         )
         return self._parse(UNDERSTAND_SYSTEM, content, Understanding)
 

@@ -104,6 +104,7 @@ DONE_RE = re.compile(r"^done\s*#?\s*(\d+)$", re.IGNORECASE)
 NOTES_WORDS = {"notes", "my notes", "sticky notes", "note list"}
 NOTE_RE = re.compile(r"^(?:open\s+)?note\s*#?\s*(\d+)$", re.IGNORECASE)
 DELETE_NOTE_RE = re.compile(r"^(?:delete|remove)\s+note\s*#?\s*(\d+)$", re.IGNORECASE)
+LONG_RECORDING = 2500     # characters, about 3 minutes of speech: longer is work for the transcriber (Premium)
 TRANSCRIBE_RE = re.compile(r"^(?:transcribe|transcriber|transcription|transcribe it)(?:\s+(?:in\s+)?(english|twi|en|tw))?$")
 TRANSCRIBE_STOP_WORDS = {"stop", "done", "exit", "finish", "finished", "close", "cancel", "gyae"}
 TRANSCRIPTS_WORDS = {"transcripts", "my transcripts", "transcript list"}
@@ -344,6 +345,9 @@ class VividBot:
         if self._photo_media(msg):
             self._receive_photo(phone, msg)
             return
+        if kind == "document" and (media_id := self._audio_id(msg)) and msg["document"]["mime_type"].startswith("audio/"):
+            kind = "audio"      # an audio file sent as a document: the same as a voice note
+            msg = {**msg, "type": "audio", "audio": {"id": media_id, "mime_type": msg["document"]["mime_type"]}}
         if kind not in ("text", "audio"):
             self.say(phone, "I can read text, voice notes, and photos of timetables, appointment cards or "
                             "invitations. 🙏")
@@ -565,6 +569,20 @@ class VividBot:
             if minutes.isdigit() and target.isdigit():
                 self._snooze(phone, int(target), self.now_local() + timedelta(minutes=int(minutes)))
             return
+        if action == "vn":  # "vn:remind" / "vn:note": what to do with a recording VIVID wasn't sure about
+            user = self.db.get_user(phone) or {}
+            draft = user.get("draft") or {}
+            if user.get("state") != "idle" or not draft.get("heard") or not self.is_subscribed(user):
+                self.say(phone, "Please send that recording again. 🙏")
+            elif raw_id == "note":
+                self.db.set_state(phone, "idle")
+                self._keep_note(phone, " ".join(draft["heard"].split()[:6]), draft["heard"])
+            else:
+                self.db.set_state(phone, "awaiting_time", {
+                    "task": draft["heard"][:200], "who": "", "casual_text": draft["heard"], "casual_kind": "audio",
+                    "language": draft.get("language", "en")})
+                self.say(phone, "⏰ When? e.g. *6:30pm today*")
+            return
         if action == "pay":  # "pay:standard:auto" / "pay:standard:once"
             plan_key, _, how = raw_id.partition(":")
             if plan_key in self.plans and (plan_key != PREMIUM or self.premium_enabled):
@@ -680,6 +698,9 @@ class VividBot:
                 phone=phone, task=task, who=result.who or None, casual_text=text, vivid_kind="text",
                 vivid_text=text, reminder_text=reminder_text, due_at=iso(due),
             )
+        self._keep_note(phone, title, text, reminder_id, due)
+
+    def _keep_note(self, phone: str, title: str, text: str, reminder_id: int | None = None, due=None) -> None:
         note_id = self.db.add_note(phone, title, text, reminder_id)
         caption = f"📌 Saved as sticky note #{note_id}."
         if due:
@@ -976,6 +997,10 @@ class VividBot:
             self.say(phone, "Sorry, I couldn't make out any speech in that recording. Please try again. 🙏")
             return
 
+        self._keep_transcript(phone, content, mime, text, twi_engine_used)
+
+    def _keep_transcript(self, phone: str, content: bytes, mime: str, text: str, twi_engine_used: bool) -> None:
+        """Saves and shows what was heard, with any Twi translated into English."""
         # 2. Is there Twi in it?
         language, title = ("tw" if twi_engine_used else "en"), ""
         try:
@@ -1084,23 +1109,39 @@ class VividBot:
         self.say(phone, "\n".join(lines))
 
     def _receive_casual(self, phone: str, msg: dict) -> None:
-        if msg["type"] == "audio":
-            audio_text = self._transcribe(msg)
-            if not audio_text:
-                self.db.set_state(phone, "awaiting_time", {"task": "", "who": "", "casual_kind": "voice"})
-                self.say(phone, "🎙️ Got it. ⏰ When? e.g. *6:30pm today*")
-                return
-            text = audio_text
-        else:
-            text = msg["text"]["body"]
-
+        voice = msg["type"] == "audio"
+        if voice and not (self.english_asr.enabled or self.asr.enabled):   # VIVID has no ears: ask
+            self.db.set_state(phone, "awaiting_time", {"task": "", "who": "", "casual_kind": "voice"})
+            self.say(phone, "🎙️ Got it. ⏰ When? e.g. *6:30pm today*")
+            return
         try:
-            result = self.ai.understand(text, self.now_local())
+            if voice:
+                heard = self._listen(msg)
+                if heard is None:
+                    self.say(phone, "🎙️ I couldn't make out any words in that recording. Please record it again closer "
+                                    "to the phone, or type it. 🙏")
+                    return
+                text, result, content, mime, twi_engine_used = heard
+            else:
+                text = msg["text"]["body"]
+                result = self.ai.understand(text, self.now_local())
         except AIError:
             log.exception("understand failed")
             self.say(phone, "Sorry, I'm having trouble right now. Please try again in a minute. 🙏")
             return
 
+        if voice and result.intent == "chat":        # nothing clear to keep or do: say what was heard, and ask
+            self.db.set_state(phone, "idle", {"heard": text, "language": result.language})
+            shown = text if len(text) <= 600 else text[:600] + "…"
+            self.wa.send_buttons(phone, f"🎙️ I heard: _{shown}_\n\nWhat should I do with it?",
+                                 [("vn:note", "📌 Keep as a note"), ("vn:remind", "⏰ Remind me")])
+            return
+        if voice and result.intent == "note" and len(text) > LONG_RECORDING:   # a lecture, a meeting...
+            if self.plan_of(self.db.get_user(phone) or {}) == PREMIUM:
+                self._keep_transcript(phone, content, mime, text, twi_engine_used)
+                return
+            text = (text[:LONG_RECORDING].rsplit(" ", 1)[0]
+                    + " …\n\n(This recording is longer. Full transcripts are part of Premium.)")
         if result.intent == "note":
             self._save_note(phone, text, result)
             return
@@ -1123,12 +1164,15 @@ class VividBot:
 
     # Step 1b: the user still owes us a time
     def _receive_time(self, phone: str, msg: dict, draft: dict) -> None:
-        text = self._transcribe(msg) if msg["type"] == "audio" else msg["text"]["body"]
-        if not text:
-            self.say(phone, "⏰ Time not clear. Type it, e.g. *6:30pm*")
-            return
         try:
-            result = self.ai.understand(text, self.now_local())
+            if msg["type"] == "audio":
+                heard = self._listen(msg)
+                if heard is None:
+                    self.say(phone, "⏰ Time not clear. Type it, e.g. *6:30pm*")
+                    return
+                result = heard[1]
+            else:
+                result = self.ai.understand(msg["text"]["body"], self.now_local())
         except AIError:
             log.exception("understand failed")
             self.say(phone, "Sorry, I'm having trouble right now. Please send the time again in a minute.")
@@ -1179,7 +1223,11 @@ class VividBot:
                 self.say(phone, "I couldn't receive that voice note. 😕 Please send it again, or type the description.")
                 return
             audio_path = self._save_audio(content, audio_mime)
-            vivid_text = self.asr.transcribe(content, audio_mime, draft.get("language", "tw")) if self.asr.enabled else None
+            vivid_text = None
+            if draft.get("language") == "en" and self.english_asr.enabled:
+                vivid_text = self.english_asr.transcribe(content, audio_mime, None)
+            if not vivid_text and self.asr.enabled:
+                vivid_text = self.asr.transcribe(content, audio_mime, draft.get("language", "tw"))
             vivid_kind = "voice"
         else:
             vivid_text = msg["text"]["body"]
@@ -2123,15 +2171,30 @@ class VividBot:
         local = naive.replace(tzinfo=self.tz) if naive.tzinfo is None else naive
         return local.astimezone(utcnow().tzinfo)
 
-    def _transcribe(self, msg: dict) -> str | None:
-        if not self.asr.enabled:
-            return None
+    def _listen(self, msg: dict):
+        """Hears a voice note and works out what the speaker wants. Returns (words, understanding, audio, mime,
+        whether the Twi engine's words were used), or None if no words could be made out. Raises AIError."""
         try:
             content, mime = self.wa.download_media(msg["audio"]["id"])
         except Exception:
             log.exception("Could not download voice note")
             return None
-        return self.asr.transcribe(content, mime)
+        # The general engine hears English best; when it turns out to be Twi, the Twi engine listens again.
+        text = self.english_asr.transcribe(content, mime, None) if self.english_asr.enabled else None
+        twi_engine_used = False
+        if not text and self.asr.enabled:
+            text, twi_engine_used = self.asr.transcribe(content, mime), True
+        if not text:
+            return None
+        result = self.ai.understand(text, self.now_local(), voice=True)
+        if result.language == "tw" and not twi_engine_used and self.asr.enabled:
+            if better := self.asr.transcribe(content, mime, "tw"):
+                try:
+                    text, result, twi_engine_used = better, self.ai.understand(better, self.now_local(), voice=True), True
+                except AIError:
+                    log.exception("Could not read the Twi engine's words; keeping the first hearing")
+        log.info("Heard a voice note (%d chars, %s, %s)", len(text), result.language, result.intent)
+        return text, result, content, mime, twi_engine_used
 
     def _save_audio(self, content: bytes, mime: str) -> str:
         self.audio_dir.mkdir(parents=True, exist_ok=True)

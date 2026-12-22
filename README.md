@@ -82,7 +82,9 @@ Get an API key at console.anthropic.com and set `ANTHROPIC_API_KEY`. Speed: the 
 Claude can't listen to audio, so voice notes are transcribed only to find the task and the time. The recording itself is what gets replayed. Register at the GhanaNLP developer portal for the **Khaya ASR** API, then set `ASR_URL` and `ASR_KEY`.
 > ⚠️ The endpoint format in `.env.example` and the response parsing in `vivid/speech.py` haven't been checked against a live key. Confirm the URL and the accepted audio formats (WhatsApp voice notes are OGG/Opus) in the portal.
 
-Without ASR, voice notes still work: VIVID asks the user to type the time and still plays the vivid voice note back.
+A voice note sent without any instruction is listened to (OpenAI first; Khaya listens again when it's Twi) and Claude decides: a reminder, a sticky note, or, if it can't tell, VIVID shows what it heard and asks with two buttons. Recordings over about 3 minutes become a full transcript on Premium; on Standard the first part is saved as a note.
+
+Without any speech engine (`OPENAI_API_KEY` or `ASR_URL` + `ASR_KEY`), voice notes still work: VIVID asks the user to type the time and still plays the vivid voice note back.
 
 ### 3b. English transcriber (Premium)
 Create an OpenAI API key and set `OPENAI_API_KEY` (model: `OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`; if a recording is rejected VIVID retries with `whisper-1`). With only the OpenAI key, Twi is still detected and translated from OpenAI's transcript; adding the Khaya keys gives better Twi transcripts. With only the Khaya keys, every recording is treated as Twi. With neither, the transcriber says it isn't available right now.
