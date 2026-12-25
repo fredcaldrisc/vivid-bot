@@ -153,7 +153,7 @@ VIVID, the website and Kuu then show naira to Nigerians. Anyone in Nigeria on au
 ## Two products
 
 - **VIVID Personal**, for one person: Standard, or Premium (`PREMIUM_ENABLED`).
-- **VIVID Business**, for a small team (`vivid/team.py`): one payment covers the owner and their staff, `BUSINESS_PEOPLE` in all. Price: `BUSINESS_PRICE_PESEWAS` / `BUSINESS_PRICE_NAIRA`. `BUSINESS_ENABLED=false` hides it everywhere.
+- **VIVID Business**, for a team in a corporate institution, department or business of any size (`vivid/team.py`): one payment covers the owner and their staff, `BUSINESS_PEOPLE` in all. Price: `BUSINESS_PRICE_PESEWAS` / `BUSINESS_PRICE_NAIRA`. `BUSINESS_ENABLED=false` hides it everywhere.
 
 | Command | What it does |
 |---|---|

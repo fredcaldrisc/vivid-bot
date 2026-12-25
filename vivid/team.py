@@ -1,4 +1,4 @@
-"""VIVID Business: one payment, a small team.
+"""VIVID Business: one payment, one team (a department, an office or a business).
 
 The owner pays, then adds staff by WhatsApp number. Nobody is messaged first: the owner forwards an
 invitation and the person joins by sending its code. While the owner's plan is active, each member
@@ -75,7 +75,7 @@ class Team:
             return ""
         plan = self.bot.plans[BUSINESS]
         return (f"🏢 *{plan.title}*: {plan.price_text} for {plan.days} days, up to {plan.people} people\n"
-                "   Customer callbacks, payments owed, deliveries, orders, projects and staff tasks\n\n")
+                "   Projects, staff tasks and follow-up for your office, department or business\n\n")
 
     def menu_reply(self) -> str:
         return ", or *business* for your team" if BUSINESS in self.bot.plans else ""
@@ -86,7 +86,7 @@ class Team:
         if self.runs(self.db.get_user(phone)) or self.boss_of(phone):
             return ("🏢 *Business:* send *business* for callbacks, payments owed, deliveries, orders and your team, "
                     "or *projects* for your team's boards.\n")
-        return f"🏢 *Run a business?* Send *business* to see {BOT_NAME} Business.\n"
+        return f"🏢 *Lead a team at work?* Send *business* to see {BOT_NAME} Business.\n"
 
     def first_steps(self) -> str:
         return (f"👥 Add your staff: *add staff {self.bot.country.example}* (up to {self.seats() - 1} people)\n"
@@ -98,11 +98,13 @@ class Team:
         self.bot.wa.send_buttons(
             phone,
             f"🏢 *{plan.title}*: {plan.price_text} for {plan.days} days\n"
+            "Projects, tasks and follow-up for your office, department or business, inside WhatsApp.\n"
             f"One payment covers up to {plan.people} people, you included.\n\n"
-            "📞 Customer callbacks\n💵 Payments owed to you\n🚚 Deliveries and 📦 orders\n"
             "📋 Projects on a board: To do, Doing, Done\n"
+            "📝 Tasks with a person, due date, checklist and comments\n"
             "✅ Staff tasks: you hear when each one is done\n"
             "📢 Reminders to one person, the whole team or your WhatsApp groups\n"
+            "📞 Customer callbacks, 💵 payments owed, 🚚 deliveries and 📦 orders\n"
             + (f"📞 Reminders by phone call: {plan.calls} every 30 days\n" if plan.calls else "") + "\n"
             f"Everyone also gets {BOT_NAME} Personal Standard on their own WhatsApp.",
             [("buy:business", "🏢 Get Business")])

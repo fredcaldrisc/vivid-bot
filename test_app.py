@@ -3036,3 +3036,18 @@ def test_customer_number_is_ready_to_tap(env):
     webhook(client, text_msg("Mr Mensah 0244556677 about his invoice, 5pm"))
     text = bot.db.pending_reminders(PHONE)[0]["reminder_text"]
     assert "📞 Call: +233244556677" in text and "https://wa.me/233244556677" in text
+
+
+def test_business_speaks_to_institutions_as_well(env):
+    from vivid import kuu
+    client, bot, wa = env
+    page = lambda path: client.get(path).get_data(as_text=True)
+    biz = page("/business")
+    assert "Corporate institutions" in biz and "Small and growing businesses" in biz and "Customer callbacks" in biz
+    assert "one team of up to 10" in " ".join(biz.split()) and "Do we still need Asana or Trello?" in biz
+    assert "already on WhatsApp" in page("/") and "corporate institutions" in page("/pricing")
+    assert "For small businesses" not in page("/") + biz + page("/pricing")
+    s = Settings(run_scheduler=False)
+    assert "Each department or unit takes its own" in kuu.facts(s.plans, False, 7)
+    webhook(client, text_msg("business"))
+    assert "office, department or business" in wa.last_text() and len(wa.last_text()) <= 1024

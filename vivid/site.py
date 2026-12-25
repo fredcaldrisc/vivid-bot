@@ -155,7 +155,7 @@ PRODUCT_CSS = """<style>
 
 
 def _product_cards(plans: dict, premium_enabled: bool) -> str:
-    """The two products side by side: one person, or a small business."""
+    """The two products side by side: one person, or an organisation."""
     std, pre, biz = plans["standard"], plans["premium"], plans.get("business")
     personal = f"""<div class="product"><h2>👤 {BOT_NAME} Personal</h2>
   <p class="muted">For you: work, school and home.</p>
@@ -169,10 +169,10 @@ def _product_cards(plans: dict, premium_enabled: bool) -> str:
 <div class="products">
 {personal}
 <div class="product biz"><h2>🏢 {BOT_NAME} Business</h2>
-  <p class="muted">For small businesses and their teams.</p>
-  <ul><li>Customer callbacks</li><li>Payments customers owe you</li><li>Deliveries and orders</li>
-  <li>Projects on a board: To do, Doing, Done</li>
-  <li>Staff tasks, with a message when each is done</li><li>Reminders to one person, the team or a group</li></ul>
+  <p class="muted">For corporate institutions, departments and growing businesses.</p>
+  <ul><li>Projects on a board: To do, Doing, Done</li><li>Tasks with a person, due date, checklist and comments</li>
+  <li>Progress: what's done, what's late, who has what</li><li>Reminders to one person, the team or a group</li>
+  <li>Customer callbacks, payments, deliveries and orders</li></ul>
   <p><b>{biz.price_text}</b> for {biz.days} days<br>One payment covers up to <b>{biz.people} people</b></p>
   <a class="btn btn-ghost" href="/business">See {BOT_NAME} Business</a></div>
 </div>"""
@@ -180,7 +180,7 @@ def _product_cards(plans: dict, premium_enabled: bool) -> str:
 
 def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, naira_plans: dict | None = None) -> str:
     trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
-    both = " For you, or for your whole business." if "business" in plans else ""
+    both = " For you, or for your whole team at work." if "business" in plans else ""
     hero = f"""<section class="hero"><div class="wrap welcome">
   <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit with a {BOT_NAME} pin, arms folded" width="760" height="1000">
   <p class="says">Hello, my name is <b>Kuu</b>.</p>
@@ -188,8 +188,14 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, na
   <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note.{both} In Ghana 🇬🇭 and Nigeria 🇳🇬, in English (and Twi).</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}</div>
 </div></section>"""
+    work = f"""
+<h2>Your office is already on WhatsApp</h2>
+<p>With {BOT_NAME} Business, a department plans projects, shares tasks and follows them up in the same WhatsApp its staff already
+use, on the phone or the office computer. No new app to download, no new password, no training course.
+<a href="/business">See {BOT_NAME} Business</a></p>
+""" if "business" in plans else ""
     main = f"""{_product_cards(plans, premium_enabled)}
-
+{work}
 <h2>Looks like this</h2>
 <div class="chat" aria-label="Example WhatsApp conversation">
   <div class="you">Remind me to call mom at 6:30pm</div>
@@ -243,19 +249,22 @@ unlimited SMS backup{", reminders by phone call" if pre.calls else ""} and the t
     return layout(f"{BOT_NAME} Personal", main)
 
 
-BUSINESS_FEATURES = [
+TEAM_FEATURES = [      # planning work together: any institution, department or business
     ("📋 Projects on a board", "Every project has three lists: To do, Doing and Done. Move a task with one tap, and the whole team sees where the work stands, all inside WhatsApp."),
-    ("📝 Tasks with everything in them", "“Add task buy paint to Shop opening for Ama by Friday 5pm.” Each task has a person, a due date, a checklist, comments and an urgent mark. Ama is told, and reminded when it's due."),
+    ("📝 Tasks with everything in them", "“Add task draft the budget to Annual audit for Ama by Friday 5pm.” Each task has a person, a due date, a checklist, comments and an urgent mark. Ama is told, and reminded when it's due."),
     ("📊 Progress at a glance", "Send “progress” to see how far each project is, what's late, and who has too much to do. Send “my tasks” for your own list."),
+    ("✅ Follow-up that does itself", "“Remind Kofi to submit the monthly report tomorrow 8am.” Kofi gets it on his own WhatsApp, and you hear when it's done. Send “tasks” to see what's done, due and missed."),
+    ("📢 One person, the team or a group", "Remind one person, everyone at once with “remind staff to…”, or post in your WhatsApp group with one tap."),
+    ("🧾 The regular duties", "Weekly reports, meetings, renewals, salaries, tax and pension, set once and repeated."),
+    ("👥 One payment, whole team", "Add staff by WhatsApp number. Each one gets VIVID for their own reminders too, at no cost to them."),
+]
+CUSTOMER_FEATURES = [  # for those who serve customers
     ("📞 Customer callbacks", "“Ama 0241234567, about her invoice, Friday 10am.” VIVID reminds you on time, with the details in front of you and her number ready to tap."),
     ("💵 Payments owed", "Keep a list of who owes you and how much, and get reminded to follow up. Mark it done when they pay."),
     ("🚚 Deliveries", "What goes out or comes in, where and when, so no customer is left waiting."),
     ("📦 Orders", "Every order with its pickup time, and a reminder in time to get it ready."),
-    ("✅ Staff tasks", "“Remind Kofi to open the shop tomorrow 8am.” Kofi gets it on his own WhatsApp, and you hear when it's done. Send “tasks” to see what's done, due and missed."),
-    ("📢 One person, the team or a group", "Remind one person, everyone at once with “remind staff to…”, or post in your WhatsApp group with one tap."),
-    ("🧾 The regular duties", "Supplier payments, restocking, salaries, tax and pension, and meetings, set once and repeated."),
-    ("👥 One payment, whole team", "Add staff by WhatsApp number. Each one gets VIVID for their own reminders too, at no cost to them."),
 ]
+BUSINESS_FEATURES = TEAM_FEATURES + CUSTOMER_FEATURES
 
 
 def calls_feature(plans: dict) -> tuple[str, str] | None:
@@ -270,36 +279,65 @@ def calls_feature(plans: dict) -> tuple[str, str] | None:
 def business_page(plans: dict) -> str:
     biz = plans["business"]
     calls = [calls_feature(plans)] if biz.calls else []
-    cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{x}</p></li>' for t, x in BUSINESS_FEATURES[:3] + calls + BUSINESS_FEATURES[3:])
+    cards = lambda items: "\n".join(f'<li class="card"><h3>{t}</h3><p>{x}</p></li>' for t, x in items)
     main = f"""<h1>🏢 {BOT_NAME} Business</h1>
-<p>Remember every customer, payment, delivery and task, without a new app for your staff to learn.
-<b>{biz.price_text}</b> for {biz.days} days covers up to <b>{biz.people} people</b>, you included.</p>
+<p><b>Projects, tasks and follow-up for your whole team, inside WhatsApp.</b> For corporate institutions and their departments,
+and for businesses of every size. <b>{biz.price_text}</b> for {biz.days} days covers up to <b>{biz.people} people</b>,
+you included.</p>
 {_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}
-<h2>What it does for your business</h2>
+
+<h2>The project tool your staff already know how to use</h2>
+<p>Many institutions ask their staff to learn a separate project app: download it, register, remember another password, and
+open it again and again to see what's there. WhatsApp is already on their phones, and on many office computers. So
+{BOT_NAME} brings the work to them.</p>
 <ul class="cards">
-{cards}
+  <li class="card"><h3>📲 Nothing new to install</h3><p>No app, no registration form, no password. Staff join with one tap on WhatsApp.</p></li>
+  <li class="card"><h3>🔔 Tasks come to people</h3><p>A new task, a due date or a reminder arrives as a WhatsApp message. Nobody has to open another app to find out.</p></li>
+  <li class="card"><h3>💬 Plain words</h3><p>Type or say what you need: “T4 done”, “my tasks”, “board Annual audit”.</p></li>
+</ul>
+
+<h2>Plan and follow up work</h2>
+<ul class="cards">
+{cards(TEAM_FEATURES[:3] + calls + TEAM_FEATURES[3:])}
 </ul>
 
 <h2>Looks like this</h2>
-<div class="chat" aria-label="Example of {BOT_NAME} Business">
-  <div class="you">Remind Kofi to deliver 3 cartons to Tema tomorrow 2pm</div>
-  <div class="bot">✅ I'll remind <b>Kofi</b><br>📝 deliver 3 cartons to Tema<br>🕐 Tomorrow 2:00 PM</div>
-  <div class="bot">✅ <b>Kofi</b> did it: deliver 3 cartons to Tema</div>
-  <div class="you">board Shop opening</div>
-  <div class="bot">📋 <b>Shop opening</b><br>▓▓▓░░░ 2 of 4 done<br><br>🔵 <b>To do</b> (1)<br><b>T4</b> 🔴 Print the signboard · Kofi · Fri 5:00 PM<br>
-    🟡 <b>Doing</b> (1)<br><b>T2</b> Paint the walls · Ama · ☑️ 1/3<br>🟢 <b>Done</b> (2)<br><b>T1</b> Pay the rent · Yaw<br><b>T3</b> Buy shelves · Kofi</div>
-  <div class="you">payments</div>
-  <div class="bot">💵 <b>Payments owed to you</b><br><b>14</b>. collect payment from Mr Mensah · Mon 9:00 AM<br>
-    <b>17</b>. collect payment from Esi · Wed 10:00 AM</div>
+<div class="chat" aria-label="Example of {BOT_NAME} Business in an office">
+  <div class="you">Remind Kofi to submit the monthly report tomorrow 2pm</div>
+  <div class="bot">✅ I'll remind <b>Kofi</b><br>📝 submit the monthly report<br>🕐 Tomorrow 2:00 PM</div>
+  <div class="bot">✅ <b>Kofi</b> did it: submit the monthly report</div>
+  <div class="you">board Annual audit</div>
+  <div class="bot">📋 <b>Annual audit</b><br>▓▓▓░░░ 2 of 4 done<br><br>🔵 <b>To do</b> (1)<br><b>T4</b> 🔴 Send files to the auditors · Kofi · Fri 5:00 PM<br>
+    🟡 <b>Doing</b> (1)<br><b>T2</b> Draft the budget report · Ama · ☑️ 1/3<br>🟢 <b>Done</b> (2)<br><b>T1</b> Collect the receipts · Yaw<br><b>T3</b> Book the meeting room · Kofi</div>
 </div>
+
+<h2>Who it's for</h2>
+<ul class="cards">
+  <li class="card"><h3>🏛️ Corporate institutions</h3><p>Finance, HR, administration, operations or sales: each department runs its projects, deadlines and reports on its own boards.</p></li>
+  <li class="card"><h3>🎓 Schools, hospitals, churches and NGOs</h3><p>Events, rosters, meetings, renewals and reports, shared out and followed up.</p></li>
+  <li class="card"><h3>🏪 Small and growing businesses</h3><p>Staff tasks and projects, plus the customer tools below.</p></li>
+</ul>
+
+<h2>For those who serve customers</h2>
+<ul class="cards">
+{cards(CUSTOMER_FEATURES)}
+</ul>
+
+<h2>For larger institutions</h2>
+<p>Everyone pays the same price and gets the same tools, whatever their size. One subscription is one team of up to {biz.people}
+people, so each department or unit takes its own: its head subscribes and adds the staff. Each team sees only its own projects,
+and a person can be in one team at a time.</p>
+<h3>Do we still need Asana or Trello?</h3>
+<p>If your team uses them for boards, assigned tasks, due dates, checklists and comments, {BOT_NAME} Business does that inside WhatsApp.
+It has no file attachments, timeline charts or custom lists, and doesn't connect to those apps, so a team that depends
+on those may want to keep them.</p>
 
 <h2>Start in three steps</h2>
 <ol class="steps">
   <li><b>Send “business”</b> to {BOT_NAME} on WhatsApp and tap <b>Get Business</b> to pay.</li>
   <li><b>Add your staff.</b> Send “add staff Ama 0241234567” and forward the invitation. Ama joins with one tap.</li>
-  <li><b>Set the work.</b> Send “remind Ama to…” or “remind staff to…”. Send “new project Shop opening” to
-      start a board, and “business” to add a callback, payment,
-      delivery or order.</li>
+  <li><b>Set the work.</b> Send “new project Annual audit” to start a board, and “remind Ama to…” or “remind staff to…”.
+      Send “business” to add a callback, payment, delivery or order.</li>
 </ol>
 
 <h2>What you see, and what you don't</h2>
@@ -426,12 +464,14 @@ def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0,
     business = team = ""
     if biz:
         business = f"""<h2 id="business">🏢 {BOT_NAME} Business</h2>
-<p class="muted">For small businesses and their teams. <a href="/business">See what it does</a></p>
+<p class="muted">For corporate institutions, departments and businesses of every size. <a href="/business">See what it does</a></p>
 {_plan_card(biz, "Then tap <b>Get Business</b>.", biz.title)}"""
         reply += ", or send <b>business</b>"
         team = f"""<h2>How does the Business team work?</h2>
 <p>One person pays {biz.price_text}, then adds up to {biz.people - 1} staff by WhatsApp number. Each person accepts once and
 pays nothing. You can add or remove people at any time.</p>
+<h2>What if our institution has more than {biz.people} people?</h2>
+<p>Each department or unit takes its own subscription at the same price, with its own team and projects.</p>
 <h2>Can I move from Personal to Business?</h2>
 <p>Yes, at any time. The days you have left are turned into Business days of the same value and added on top.</p>
 """

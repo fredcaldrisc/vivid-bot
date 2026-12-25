@@ -1,7 +1,7 @@
 """Vivid Reminders sells two products.
 
 VIVID Personal, for one person, comes as Standard or Premium.
-VIVID Business is one price for a small team: the owner pays and adds staff (vivid/team.py).
+VIVID Business is one price for a team (a department, an office, a business): the owner pays and adds staff (vivid/team.py).
 
 Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 30 days), with
           up to 5 SMS backups per reminder when WhatsApp can't reach your phone.
@@ -63,9 +63,9 @@ class Plan:
             return [
                 f"One payment covers up to {self.people} people, you included",
                 "Everything in Personal Standard for each person, on their own WhatsApp",
-                "Customer callbacks, payments owed, deliveries and orders, each with its own list",
                 "Projects on a board (To do, Doing, Done), with who, when, checklists and comments",
                 "Staff tasks: you hear when each one is done, and see what was missed",
+                "Customer callbacks, payments owed, deliveries and orders, each with its own list",
                 "Reminders to one person, the whole team, or your WhatsApp groups",
                 *([f"Reminders by phone call: {self.calls} answered calls for the team every 30 days (Ghana numbers)"]
                   if self.calls else []),
