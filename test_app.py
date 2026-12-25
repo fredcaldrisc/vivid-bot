@@ -1070,6 +1070,69 @@ def _transcriber_bot(env, heard="Good morning class. Today we study cells.", lan
     return client, bot, wa
 
 
+def _openai_answers(monkeypatch, answers):
+    """Fake OpenAI: answers maps a model to (status, text); any other model is retired. Returns the requests made."""
+    from vivid import speech
+    calls = []
+
+    class Answer:
+        def __init__(self, status, text):
+            self.status_code, self.text = status, text
+
+        def json(self):
+            return {"text": self.text}
+
+    def post(url, headers, data, files, timeout):
+        calls.append({"url": url, "data": data, "file": files["file"]})
+        return Answer(*answers.get(data["model"], (404, "model_not_found")))
+
+    monkeypatch.setattr(speech.requests, "post", post)
+    return calls
+
+
+def test_openai_uses_gpt_transcribe_by_default(monkeypatch):
+    from vivid.speech import OpenAITranscriber
+    monkeypatch.delenv("OPENAI_TRANSCRIBE_MODEL", raising=False)
+    calls = _openai_answers(monkeypatch, {"gpt-transcribe": (200, " Call Ama at 5 ")})
+    assert Settings().openai_transcribe_model == "gpt-transcribe"
+    asr = OpenAITranscriber("test-key", Settings().openai_transcribe_model)
+    assert asr.transcribe(b"OggS", "audio/ogg; codecs=opus") == "Call Ama at 5"
+    assert calls == [{"url": "https://api.openai.com/v1/audio/transcriptions",
+                      "data": {"model": "gpt-transcribe", "response_format": "json"},
+                      "file": ("recording.ogg", b"OggS", "audio/ogg")}]
+    assert OpenAITranscriber("test-key", "").model == "gpt-transcribe"  # setting left blank on the server
+
+
+@pytest.mark.parametrize("status", [400, 403, 404, 413])
+def test_openai_falls_back_to_whisper_when_rejected(monkeypatch, status):
+    from vivid.speech import OpenAITranscriber
+    calls = _openai_answers(monkeypatch, {"gpt-transcribe": (status, "no"), "whisper-1": (200, "Hello")})
+    assert OpenAITranscriber("test-key").transcribe(b"OggS", "audio/ogg", "en") == "Hello"
+    # The new model takes a list of languages, the old one a single language.
+    assert [c["data"] for c in calls] == [
+        {"model": "gpt-transcribe", "response_format": "json", "languages[]": "en"},
+        {"model": "whisper-1", "response_format": "json", "language": "en"}]
+
+
+@pytest.mark.parametrize("old", ["gpt-4o-mini-transcribe", "whisper-1"])
+def test_openai_retired_model_in_settings_still_works(monkeypatch, old):
+    from vivid.speech import OpenAITranscriber
+    calls = _openai_answers(monkeypatch, {"gpt-transcribe": (200, "Hello")})
+    assert OpenAITranscriber("test-key", old).transcribe(b"OggS", "audio/ogg") == "Hello"
+    assert [c["data"]["model"] for c in calls] == [old, "gpt-transcribe"]
+
+
+def test_openai_gives_up_when_no_model_can_help(monkeypatch):
+    from vivid.speech import OpenAITranscriber
+    calls = _openai_answers(monkeypatch, {})
+    assert OpenAITranscriber("test-key").transcribe(b"OggS", "audio/ogg") is None
+    assert [c["data"]["model"] for c in calls] == ["gpt-transcribe", "whisper-1"]  # each tried once
+    for status in (401, 429, 500):
+        calls = _openai_answers(monkeypatch, {"gpt-transcribe": (status, "no"), "whisper-1": (200, "Hello")})
+        assert OpenAITranscriber("test-key").transcribe(b"OggS", "audio/ogg") is None
+        assert len(calls) == 1
+
+
 def test_transcriber_is_premium_only(env):
     client, bot, wa = _transcriber_bot(env)
     bot.extend_subscription(PHONE)  # Standard

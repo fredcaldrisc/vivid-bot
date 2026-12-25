@@ -60,7 +60,7 @@ class Settings:
     # English transcription for the Premium transcriber (OpenAI)
     openai_api_key: str = field(default_factory=lambda: _secret("OPENAI_API_KEY"))
     openai_transcribe_model: str = field(
-        default_factory=lambda: os.environ.get("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe"))
+        default_factory=lambda: os.environ.get("OPENAI_TRANSCRIBE_MODEL", "gpt-transcribe"))
 
     # Subscriptions (Paystack, supports Ghana mobile money)
     paystack_secret: str = field(default_factory=lambda: _secret("PAYSTACK_SECRET_KEY"))
