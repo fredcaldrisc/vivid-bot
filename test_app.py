@@ -2,9 +2,10 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
+import sys
 from datetime import timedelta
-
-os.environ["VIVID_SKIP_APP"] = "1"
+from types import SimpleNamespace
 
 import pytest
 
@@ -3051,3 +3052,44 @@ def test_business_speaks_to_institutions_as_well(env):
     assert "Each department or unit takes its own" in kuu.facts(s.plans, False, 7)
     webhook(client, text_msg("business"))
     assert "office, department or business" in wa.last_text() and len(wa.last_text()) <= 1024
+
+
+def test_importing_the_server_starts_nothing_until_the_worker_does():
+    # Render runs gunicorn with --preload: the import happens before the fork, so nothing may be running yet.
+    code = ("import threading, app; assert app.app._app is None; assert threading.active_count() == 1; "
+            "import sys; assert not [t for t in threading.enumerate() if t.name.startswith('vivid')]")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+def test_the_worker_builds_vivid_once():
+    import runpy
+
+    import app as server
+
+    built = []
+    def build():
+        built.append(1)
+        return lambda environ, start_response: [b"ok"]
+    served = server.ServerApp(build)
+    conf = runpy.run_path("gunicorn.conf.py")
+    conf["post_worker_init"](SimpleNamespace(app=SimpleNamespace(callable=served)))
+    assert built == [1]                              # the scheduler runs before anyone sends anything
+    assert served({}, None) == [b"ok"] and built == [1]
+    assert conf["workers"] == 1
+
+    late = server.ServerApp(build)                   # a server that doesn't read gunicorn.conf.py
+    assert late({}, None) == [b"ok"] and len(built) == 2
+
+
+@pytest.mark.parametrize("hours, dropped", [(13, True), (1, False)])
+def test_a_question_left_unanswered_for_hours_does_not_swallow_new_commands(env, hours, dropped):
+    client, bot, wa = env
+    business(env)
+    bot.db.set_state(PHONE, "awaiting_time", {"task": "old", "who": "", "casual_kind": "text"})
+    bot.db._exec("UPDATE users SET last_inbound_at = ? WHERE phone = ?", (iso(utcnow() - timedelta(hours=hours)), PHONE))
+    if not dropped:
+        bot.ai.understand = lambda *a, **k: Understanding(
+            intent="chat", title="", task="", who="", due_local="", language="en")
+    webhook(client, text_msg("new project Annual audit"))
+    assert ("Annual audit" in str(wa.sent[-1])) == dropped
+    assert (bot.db.get_user(PHONE)["state"] == "idle") == dropped

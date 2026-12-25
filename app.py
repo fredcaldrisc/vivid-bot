@@ -347,10 +347,31 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     return app
 
 
+class ServerApp:
+    """What gunicorn runs ("app:app"). VIVID itself is built inside the process that answers requests.
+
+    Render starts gunicorn with --preload, which imports this file in a parent process and then forks the
+    worker. A bot built at import would have its scheduler in the parent, and if the scheduler held the
+    database lock at that moment the worker's copy stayed locked forever: messages arrived, no replies.
+    """
+
+    def __init__(self, build=create_app):
+        self._build = build
+        self._lock = threading.Lock()
+        self._app = None
+
+    def start(self):
+        """Builds VIVID and starts its scheduler, once. gunicorn.conf.py calls this in the worker."""
+        with self._lock:
+            if self._app is None:
+                self._app = self._build()
+            return self._app
+
+    def __call__(self, environ, start_response):
+        return (self._app or self.start())(environ, start_response)
+
+
 if __name__ == "__main__":
-    app = create_app()
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")))
+    create_app().run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")))
 else:
-    # Imported by gunicorn ("app:app"). Tests import create_app directly with their own settings.
-    if os.environ.get("VIVID_SKIP_APP") != "1":
-        app = create_app()
+    app = ServerApp()

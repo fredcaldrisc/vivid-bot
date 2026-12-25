@@ -102,6 +102,8 @@ AUNTIE_PRAISE = ["👏🏾 Ayekoo! See, was that hard?", "👵🏾 Good child. I
 RENEW_WORDS = {"renew", "pay", "subscribe"}      # already subscribed: pay for the next period now
 SUBSCRIBE_WORDS = {"subscribe", "pay", "renew", "status", "subscription", "plan", "my plan"}
 UPGRADE_WORDS = {"premium", "upgrade", "go premium"}
+# A reminder left half-finished this long is dropped, so their next message is read as something new.
+STALE_QUESTION = timedelta(hours=12)
 CANCEL_DRAFT_WORDS = {"cancel", "stop", "gyae"}
 DELETE_WORDS = {"delete my data", "delete my account", "delete me"}
 DONE_WORDS = {"done", "✅", "ok done", "finished", "mawie", "mayɛ"}
@@ -330,6 +332,12 @@ class VividBot:
         if kind in ("button", "interactive"):
             self._handle_button(phone, self._button_id(msg), (msg.get("context") or {}).get("id"))
             return
+
+        # `user` was read before touch_inbound, so this is when they wrote the time before.
+        before = parse_iso(user.get("last_inbound_at"))
+        if user["state"] in ("awaiting_time", "awaiting_vivid") and before and utcnow() - before > STALE_QUESTION:
+            self.db.set_state(phone, "idle")
+            user = self.db.get_user(phone)
 
         # A reply opens the 24h window, so voice reminders that fired outside it can now play.
         self._deliver_awaiting(phone, voice_only=True)
