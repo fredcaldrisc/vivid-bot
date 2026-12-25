@@ -87,7 +87,7 @@ A voice note sent without any instruction is listened to (OpenAI first; Khaya li
 Without any speech engine (`OPENAI_API_KEY` or `ASR_URL` + `ASR_KEY`), voice notes still work: VIVID asks the user to type the time and still plays the vivid voice note back.
 
 ### 3b. English transcriber (Premium)
-Create an OpenAI API key and set `OPENAI_API_KEY` (model: `OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`; if a recording is rejected VIVID retries with `whisper-1`). With only the OpenAI key, Twi is still detected and translated from OpenAI's transcript; adding the Khaya keys gives better Twi transcripts. With only the Khaya keys, every recording is treated as Twi. With neither, the transcriber says it isn't available right now.
+Create an OpenAI API key and set `OPENAI_API_KEY` (model: `OPENAI_TRANSCRIBE_MODEL`, default `gpt-transcribe`, about $0.0045 a minute; files up to 25 MB). If a recording is rejected, or the model named there has been retired, VIVID tries `gpt-transcribe` and then `whisper-1`. OpenAI retires `whisper-1` and all the `gpt-4o` transcription models on 26 February 2027, so don't set `OPENAI_TRANSCRIBE_MODEL` to one of those. With only the OpenAI key, Twi is still detected and translated from OpenAI's transcript; adding the Khaya keys gives better Twi transcripts. With only the Khaya keys, every recording is treated as Twi. With neither, the transcriber says it isn't available right now.
 
 ### 4. Subscriptions (Paystack)
 1. Create a Paystack account (Ghana: cards and mobile money). Use the test secret key first.

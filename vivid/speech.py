@@ -70,15 +70,25 @@ class Transcriber:
 
 
 class OpenAITranscriber:
-    """Transcription with OpenAI (detects the language itself). Falls back to whisper-1 if the chosen model rejects a
-    recording (for example because it is too long for that model)."""
+    """Transcription with OpenAI (detects the language itself).
+
+    If the chosen model rejects a recording, or has been retired, the next one in FALLBACK_MODELS is tried. OpenAI
+    retires whisper-1 and every gpt-4o transcription model on 26 February 2027, so an old model still named in
+    OPENAI_TRANSCRIBE_MODEL then carries on with gpt-transcribe. From that date whisper-1 no longer helps and can go.
+    """
+
+    DEFAULT_MODEL = "gpt-transcribe"
+    FALLBACK_MODELS = (DEFAULT_MODEL, "whisper-1")
+    # Rejected recording (400, 413, 415, 422), or a model that is retired or not open to this key (403, 404, 410).
+    # Key, quota and server errors are left out: another model won't fix those.
+    TRY_NEXT_MODEL = {400, 403, 404, 410, 413, 415, 422}
 
     URL = "https://api.openai.com/v1/audio/transcriptions"
     MAX_BYTES = 25 * 1024 * 1024
 
-    def __init__(self, api_key: str = "", model: str = "gpt-4o-mini-transcribe", timeout: float = 600.0):
+    def __init__(self, api_key: str = "", model: str = DEFAULT_MODEL, timeout: float = 600.0):
         self.api_key = api_key
-        self.model = model
+        self.model = model.strip() or self.DEFAULT_MODEL
         self.timeout = timeout
 
     @property
@@ -88,7 +98,8 @@ class OpenAITranscriber:
     def _request(self, audio: bytes, mime: str, model: str, lang: str | None) -> requests.Response:
         data = {"model": model, "response_format": "json"}
         if lang:
-            data["language"] = lang
+            # gpt-transcribe takes a list of languages in place of the older models' single one.
+            data["languages[]" if model.startswith("gpt-transcribe") else "language"] = lang
         return requests.post(
             self.URL,
             headers={"Authorization": f"Bearer {self.api_key}"},
@@ -105,14 +116,13 @@ class OpenAITranscriber:
             log.warning("Recording too large for OpenAI transcription (%d bytes)", len(audio))
             return None
         try:
-            models = [self.model] + (["whisper-1"] if self.model != "whisper-1" else [])
-            for model in models:
+            for model in dict.fromkeys((self.model, *self.FALLBACK_MODELS)):
                 resp = self._request(audio, mime, model, lang)
                 if resp.status_code < 400:
                     return (resp.json().get("text") or "").strip() or None
                 log.warning("OpenAI transcription with %s failed (%s): %s", model, resp.status_code, resp.text[:300])
-                if resp.status_code not in (400, 404, 413):
-                    break  # auth, quota or server errors won't be fixed by another model
+                if resp.status_code not in self.TRY_NEXT_MODEL:
+                    break
         except (requests.RequestException, ValueError):
             log.exception("OpenAI transcription request failed")
         return None
