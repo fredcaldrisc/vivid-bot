@@ -63,6 +63,7 @@ class Plan:
                 f"One payment covers up to {self.people} people, you included",
                 "Everything in Personal Standard for each person, on their own WhatsApp",
                 "Customer callbacks, payments owed, deliveries and orders, each with its own list",
+                "Projects on a board (To do, Doing, Done), with who, when, checklists and comments",
                 "Staff tasks: you hear when each one is done, and see what was missed",
                 "Reminders to one person, the whole team, or your WhatsApp groups",
                 "Add or remove staff at any time",

@@ -98,6 +98,45 @@ CREATE TABLE IF NOT EXISTS team (        -- VIVID Business: people covered by th
     label TEXT NOT NULL,                 -- what the owner calls them
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (    -- VIVID Business boards; everyone in the owner's team sees them
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner);
+CREATE TABLE IF NOT EXISTS cards (       -- the tasks on a board
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NOT NULL,
+    project_id INTEGER NOT NULL,
+    number INTEGER NOT NULL,             -- "T4", counted per team
+    title TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'todo',  -- todo | doing | done
+    assignee TEXT,
+    due_at TEXT,
+    urgent INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,            -- '' once that person deleted their data
+    created_at TEXT NOT NULL,
+    done_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_number ON cards(owner, number);
+CREATE INDEX IF NOT EXISTS idx_cards_project ON cards(project_id);
+CREATE TABLE IF NOT EXISTS card_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_checks_card ON card_checks(card_id);
+CREATE TABLE IF NOT EXISTS card_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_comments_card ON card_comments(card_id);
 """
 
 
@@ -116,7 +155,8 @@ REMINDER_MIGRATIONS = {
     "from_phone": "TEXT",                        # set someone else up this reminder ("remind Kofi to...")
     "invite_code": "TEXT",                       # waiting for that person to accept this invite
     "group_id": "TEXT",                          # post it in this WhatsApp group (Groups API)
-    "topic": "TEXT",                             # business tools: callback | payment | delivery | order
+    "topic": "TEXT",                             # business tools: callback | payment | delivery | order | task
+    "card_id": "INTEGER",                        # the project task this reminder is for
     "share_group": "TEXT",                       # name of their own group: they post it with one tap
 }
 INVITE_MIGRATIONS = {"wa_state": "TEXT",         # real WhatsApp group: creating | ready | NULL (private list)
@@ -454,6 +494,13 @@ class Database:
             self._conn.execute("DELETE FROM circle WHERE owner = ? OR member = ?", (phone, phone))
             self._conn.execute("DELETE FROM invites WHERE owner = ?", (phone,))
             self._conn.execute("DELETE FROM team WHERE owner = ? OR member = ?", (phone, phone))
+            for project in self.projects(phone):
+                self.delete_project(project["id"])
+            # In someone else's team, their tasks stay on the board without them.
+            self._conn.execute("UPDATE cards SET assignee = NULL WHERE assignee = ?", (phone,))
+            self._conn.execute("UPDATE cards SET created_by = '' WHERE created_by = ?", (phone,))
+            self._conn.execute("UPDATE projects SET created_by = '' WHERE created_by = ?", (phone,))
+            self._conn.execute("DELETE FROM card_comments WHERE author = ?", (phone,))
             self._conn.execute("UPDATE reminders SET status = 'cancelled' WHERE from_phone = ?"
                                " AND status IN ('pending', 'awaiting_ok')", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
@@ -646,13 +693,104 @@ class Database:
                    (member, owner, label, iso(utcnow())))
         self.add_to_circle(owner, member, label)
 
-    def leave_team(self, owner: str, member: str) -> None:
-        """Out of the team (or no longer invited): the owner's reminders for them stop too."""
+    def leave_team(self, owner: str, member: str) -> int:
+        """Out of the team (or no longer invited): the owner's reminders for them stop too.
+        Returns how many unfinished project tasks nobody has now."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE reminders SET status = 'cancelled' WHERE phone = ? AND COALESCE(outcome, '') != 'done'"
+                " AND card_id IN (SELECT id FROM cards WHERE owner = ?)", (member, owner))
+            freed = self._conn.execute("UPDATE cards SET assignee = NULL WHERE owner = ? AND assignee = ? AND stage != 'done'",
+                                       (owner, member)).rowcount
         self._exec("DELETE FROM team WHERE owner = ? AND member = ?", (owner, member))
         self._exec("DELETE FROM invites WHERE owner = ? AND member = ? AND kind = 'team'", (owner, member))
         self._exec("DELETE FROM circle WHERE owner = ? AND member = ? AND grp = ''", (owner, member))
         self._exec("UPDATE reminders SET status = 'cancelled' WHERE phone = ? AND from_phone = ?"
                    " AND status IN ('pending', 'awaiting_ok')", (member, owner))
+        return freed
+
+    # ---- projects (boards) and their tasks ----
+    def add_project(self, owner: str, name: str, created_by: str) -> int:
+        return self._exec("INSERT INTO projects (owner, name, created_by, created_at) VALUES (?, ?, ?, ?)",
+                          (owner, name, created_by, iso(utcnow()))).lastrowid
+
+    def project(self, project_id: int) -> dict | None:
+        row = self._exec("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        return dict(row) if row else None
+
+    def projects(self, owner: str) -> list[dict]:
+        return [dict(r) for r in self._exec("SELECT * FROM projects WHERE owner = ? ORDER BY id DESC", (owner,)).fetchall()]
+
+    def delete_project(self, project_id: int) -> None:
+        with self._lock:
+            for card in self.cards(project_id):
+                self.delete_card(card["id"])
+            self._conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+
+    def add_card(self, owner: str, **fields) -> int:
+        with self._lock:
+            number = self._conn.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM cards WHERE owner = ?", (owner,)).fetchone()[0]
+            fields |= {"owner": owner, "number": number, "created_at": iso(utcnow())}
+            return self._conn.execute(f"INSERT INTO cards ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+                                      tuple(fields.values())).lastrowid
+
+    _CARD = "SELECT c.*, (SELECT COUNT(*) FROM card_comments m WHERE m.card_id = c.id) AS comments FROM cards c WHERE "
+    _CARD_ORDER = " ORDER BY c.urgent DESC, c.due_at IS NULL, c.due_at, c.number"
+
+    def card(self, card_id: int) -> dict | None:
+        row = self._exec(self._CARD + "c.id = ?", (card_id,)).fetchone()
+        return dict(row) if row else None
+
+    def card_by_number(self, owner: str, number: int) -> dict | None:
+        row = self._exec(self._CARD + "c.owner = ? AND c.number = ?", (owner, number)).fetchone()
+        return dict(row) if row else None
+
+    def cards(self, project_id: int) -> list[dict]:
+        return [dict(r) for r in self._exec(self._CARD + "c.project_id = ?" + self._CARD_ORDER, (project_id,)).fetchall()]
+
+    def cards_of(self, owner: str, person: str) -> list[dict]:
+        """What this person still has to do, in every project."""
+        return [dict(r) for r in self._exec(self._CARD + "c.owner = ? AND c.assignee = ? AND c.stage != 'done'"
+                                            + self._CARD_ORDER, (owner, person)).fetchall()]
+
+    def count_cards(self, owner: str) -> int:
+        return self._exec("SELECT COUNT(*) FROM cards WHERE owner = ?", (owner,)).fetchone()[0]
+
+    def set_card(self, card_id: int, **fields) -> None:
+        if not set(fields) <= {"title", "stage", "assignee", "due_at", "urgent", "project_id", "done_at"}:
+            raise ValueError(fields)
+        self._exec(f"UPDATE cards SET {', '.join(f + ' = ?' for f in fields)} WHERE id = ?", (*fields.values(), card_id))
+
+    def delete_card(self, card_id: int) -> None:
+        with self._lock:
+            self.cancel_card_reminders(card_id)
+            self._conn.execute("DELETE FROM card_checks WHERE card_id = ?", (card_id,))
+            self._conn.execute("DELETE FROM card_comments WHERE card_id = ?", (card_id,))
+            self._conn.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+
+    def cancel_card_reminders(self, card_id: int) -> None:
+        self._exec("UPDATE reminders SET status = 'cancelled' WHERE card_id = ? AND COALESCE(outcome, '') != 'done'", (card_id,))
+
+    def finish_card_reminders(self, card_id: int) -> None:
+        now = iso(utcnow())
+        self._exec("UPDATE reminders SET status = 'sent', fired_at = COALESCE(fired_at, ?), outcome = 'done', outcome_at = ?"
+                   " WHERE card_id = ? AND status != 'cancelled' AND COALESCE(outcome, '') != 'done'", (now, now, card_id))
+
+    def add_check(self, card_id: int, text: str) -> None:
+        self._exec("INSERT INTO card_checks (card_id, text) VALUES (?, ?)", (card_id, text))
+
+    def card_checks(self, card_id: int) -> list[dict]:
+        return [dict(r) for r in self._exec("SELECT * FROM card_checks WHERE card_id = ? ORDER BY id", (card_id,)).fetchall()]
+
+    def tick(self, check_id: int, done: bool) -> None:
+        self._exec("UPDATE card_checks SET done = ? WHERE id = ?", (int(done), check_id))
+
+    def add_comment(self, card_id: int, author: str, text: str) -> None:
+        self._exec("INSERT INTO card_comments (card_id, author, text, created_at) VALUES (?, ?, ?, ?)",
+                   (card_id, author, text, iso(utcnow())))
+
+    def card_comments(self, card_id: int) -> list[dict]:
+        return [dict(r) for r in self._exec("SELECT * FROM card_comments WHERE card_id = ? ORDER BY id", (card_id,)).fetchall()]
 
     def tasks_set(self, owner: str, since: datetime) -> list[dict]:
         """Reminders this person set for others: still to come, or gone off since then."""

@@ -5,12 +5,14 @@ invitation and the person joins by sending its code. While the owner's plan is a
 has VIVID on their own phone at no cost, and the owner can set reminders for them.
 
 The owner sees only the tasks they set themselves, never a member's own reminders or notes.
+Projects and boards, which the whole team sees, are in board.py.
 """
 
 import re
 from datetime import timedelta
 
 from . import BOT_NAME
+from .board import Board, MINE_WORDS, PROGRESS_WORDS, PROJECT_WORDS
 from .countries import find_phone
 from .db import parse_iso, utcnow
 from .plans import BUSINESS
@@ -39,6 +41,7 @@ TASK_DAYS = 7
 class Team:
     def __init__(self, bot):
         self.bot, self.db = bot, bot.db
+        self.board = Board(self)
 
     # ---- who has what ----
     def runs(self, user: dict | None) -> bool:
@@ -72,7 +75,7 @@ class Team:
             return ""
         plan = self.bot.plans[BUSINESS]
         return (f"🏢 *{plan.title}*: {plan.price_text} for {plan.days} days, up to {plan.people} people\n"
-                "   Customer callbacks, payments owed, deliveries, orders and staff tasks\n\n")
+                "   Customer callbacks, payments owed, deliveries, orders, projects and staff tasks\n\n")
 
     def menu_reply(self) -> str:
         return ", or *business* for your team" if BUSINESS in self.bot.plans else ""
@@ -81,11 +84,13 @@ class Team:
         if BUSINESS not in self.bot.plans:
             return ""
         if self.runs(self.db.get_user(phone)) or self.boss_of(phone):
-            return "🏢 *Business:* send *business* for callbacks, payments owed, deliveries, orders and your team.\n"
+            return ("🏢 *Business:* send *business* for callbacks, payments owed, deliveries, orders and your team, "
+                    "or *projects* for your team's boards.\n")
         return f"🏢 *Run a business?* Send *business* to see {BOT_NAME} Business.\n"
 
     def first_steps(self) -> str:
         return (f"👥 Add your staff: *add staff {self.bot.country.example}* (up to {self.seats() - 1} people)\n"
+                "📋 Start a project: _new project Shop opening_\n"
                 "🧰 Send *business* for callbacks, payments owed, deliveries and orders.")
 
     def describe(self, phone: str) -> None:
@@ -95,6 +100,7 @@ class Team:
             f"🏢 *{plan.title}*: {plan.price_text} for {plan.days} days\n"
             f"One payment covers up to {plan.people} people, you included.\n\n"
             "📞 Customer callbacks\n💵 Payments owed to you\n🚚 Deliveries and 📦 orders\n"
+            "📋 Projects on a board: To do, Doing, Done\n"
             "✅ Staff tasks: you hear when each one is done\n"
             "📢 Reminders to one person, the whole team or your WhatsApp groups\n\n"
             f"Everyone also gets {BOT_NAME} Personal Standard on their own WhatsApp.",
@@ -104,8 +110,9 @@ class Team:
         extra = "\n👥 *team* · *tasks* · *add staff*" if runs else ""
         self.bot.wa.send_list(
             phone, "🏢 *Business tools*: pick one to add it.\n\nTo see what's open, send:\n"
-                   f"*callbacks* · *payments* · *deliveries* · *orders*{extra}", "Add one",
-            [(f"gh:{p.key}", p.title, p.description) for p in BUSINESS_PRESETS])
+                   f"*callbacks* · *payments* · *deliveries* · *orders*\n📋 *projects* · *my tasks* · *progress*{extra}", "Add one",
+            [("bd:projects", "📋 Projects and boards", "Plan work, share tasks, see what's done")]
+            + [(f"gh:{p.key}", p.title, p.description) for p in BUSINESS_PRESETS])
 
     # ---- commands ----
     def handle(self, phone: str, user: dict, text: str, command: str) -> bool:
@@ -126,8 +133,12 @@ class Team:
         if topic in TOPICS and (runs or boss):
             self._open_items(phone, topic)
             return True
+        if command in PROJECT_WORDS | MINE_WORDS | PROGRESS_WORDS and self.board.handle(phone, text, command):
+            return True
         if user.get("state") != "idle":      # they may be answering a question
             return False
+        if self.board.handle(phone, text, command):
+            return True
         add, remove = ADD_RE.match(text), REMOVE_RE.match(text)
         if not (add or remove or command in TEAM_WORDS or command in TASK_WORDS):
             return False
@@ -222,9 +233,9 @@ class Team:
         people = [(p, True) for p in self.db.team_members(phone)] + [(p, False) for p in self.db.team_invites(phone)]
         for person, joined in people:
             if person["label"].lower() == who.lower() or (found and person["member"] == found[0]):
-                self.db.leave_team(phone, person["member"])
+                freed = self.db.leave_team(phone, person["member"])
                 self.bot.say(phone, f"🗑️ *{person['label']}* is out of your team, and the reminders you set for them "
-                                    "are cancelled.")
+                                    f"are cancelled.{self._freed(freed)}")
                 if joined:
                     self.bot._notify(person["member"], f"You're no longer in {self.bot._first_name(user)}'s team on "
                                                        f"{BOT_NAME} Business. Your own reminders and notes are still yours.")
@@ -236,10 +247,15 @@ class Team:
         if not row:
             self.bot.say(phone, "You're not in anyone's team.")
             return
-        self.db.leave_team(row["owner"], phone)
+        freed = self.db.leave_team(row["owner"], phone)
         self.bot.say(phone, "👋 You've left the team, and their reminders for you are cancelled. Your own reminders "
                             "and notes are still yours.")
-        self.bot._notify(row["owner"], f"👥 *{row['label']}* left your team.")
+        self.bot._notify(row["owner"], f"👥 *{row['label']}* left your team.{self._freed(freed)}")
+
+    @staticmethod
+    def _freed(count: int) -> str:
+        return (f"\n📋 {count} project {'task has' if count == 1 else 'tasks have'} nobody now. Send *projects* to share "
+                f"{'it' if count == 1 else 'them'} out.") if count else ""
 
     def _show(self, phone: str) -> None:
         members, waiting = self.db.team_members(phone), self.db.team_invites(phone)

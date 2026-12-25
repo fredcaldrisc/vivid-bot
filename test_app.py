@@ -2598,3 +2598,177 @@ def test_deleting_data_removes_the_team(env):
     webhook(client, text_msg("delete my data"))
     webhook(client, text_msg("DELETE ALL"))
     assert bot.db.team_of(AMA) is None and not bot.is_subscribed(bot.db.get_user(AMA))
+
+
+def board_team(env):
+    """Business with Ama in the team, and an AI that reads "title | project | person | hours | flags | step, step"."""
+    from vivid.ai import TaskDraft
+    client, bot, wa = business(env)
+    wa.lists = []
+
+    def send_list(to, text, button, rows, section="Reminders"):
+        assert rows and len(rows) <= 10 and all(r[0] and r[1] for r in rows) and 0 < len(text) <= 1024
+        wa.lists.append((to, text, rows))
+        return wa._record("text", to, text)
+
+    def read_task(text, now, projects, people):
+        bits = [b.strip() for b in text.split("|")] + [""] * 6
+        due = (now + timedelta(hours=float(bits[3]))).strftime("%Y-%m-%dT%H:%M") if bits[3] else ""
+        return TaskDraft(title=bits[0], project=bits[1], person=bits[2], due_local=due, urgent="urgent" in bits[4],
+                         repeats="repeats" in bits[4], checklist=[c for c in bits[5].split(",") if c])
+    wa.send_list, bot.ai.read_task = send_list, read_task
+    return client, bot, wa
+
+
+def test_project_board_from_first_task_to_done(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("projects"))
+    assert "new project" in wa.last_text()
+    webhook(client, text_msg("New project Shop opening"))
+    assert "*Shop opening* is ready" in wa.last_text() and "for Ama" in wa.last_text()
+    webhook(client, text_msg("add task Buy paint | Shop opening | Ama | 3 | urgent | nails, brushes"))
+    card = bot.db.card_by_number(PHONE, 1)
+    mine = next(m for m in reversed(wa.sent) if m[1] == PHONE)
+    assert "*T1* is on *Shop opening*" in mine[2] and "I'll remind Ama then" in mine[2] and "⬜ 2. brushes" in mine[2]
+    assert wa.sent[-1][1] == AMA and "gave you *T1*: Buy paint" in wa.sent[-1][2]
+    assert [b[0] for b in wa.sent[-1][3]] == [f"bd:doing:{card['id']}", f"bd:done:{card['id']}", f"bd:open:{card['id']}"]
+    assert bot.db.pending_reminders(PHONE) == [] and bot.db.pending_reminders(AMA)[0]["card_id"] == card["id"]
+
+    webhook(client, as_ama(tap(f"bd:doing:{card['id']}")))
+    assert "Doing" in wa.last_text() and bot.db.card(card["id"])["stage"] == "doing"
+    webhook(client, as_ama(text_msg("T1 tick 2")))
+    assert "☑️ 2. brushes" in wa.last_text() and "⬜ 1. nails" in wa.last_text()
+    webhook(client, as_ama(text_msg("t1 comment The shop is out of white paint.")))
+    assert wa.sent[-1][1] == PHONE and "*Ama* on *T1*" in wa.last_text() and "white paint" in wa.last_text()
+    webhook(client, text_msg("board shop openin"))                 # a small typo is fine
+    board = wa.last_text()
+    assert "0 of 1 done" in board and "*T1* 🔴 Buy paint · Ama" in board and "☑️ 1/2" in board and "💬 1" in board
+    assert board.index("To do") < board.index("Doing") < board.index("T1") < board.index("🟢")
+
+    make_due(bot)
+    bot.fire_due()                                                # the reminder's Done button finishes the task
+    r = bot.db._exec("SELECT * FROM reminders WHERE card_id = ?", (card["id"],)).fetchone()
+    webhook(client, as_ama(tap(f"done:{r['id']}")))
+    assert bot.db.card(card["id"])["stage"] == "done"
+    told = [m for m in wa.sent if m[0] == "text" and m[1] == PHONE and "*Ama* finished *T1*" in m[2]]
+    assert len(told) == 1 and not any("did it" in str(m[2]) for m in wa.sent)
+    webhook(client, text_msg("progress"))
+    assert "1 of 1" in wa.last_text() and "*Ama*: 0 open, ✅ 1 done this week" in wa.last_text()
+
+
+def test_tasks_change_hands_dates_and_lists(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("new project Shop"))
+    webhook(client, text_msg("add task Print flyers | | Kojo | 5"))     # one project: it goes there; no Kojo here
+    assert "don't see *Kojo*" in wa.last_text() and "I'll remind you then" in wa.last_text()
+    assert len(bot.db.pending_reminders(PHONE)) == 1
+    webhook(client, text_msg("assign T1 to ama"))
+    assert bot.db.pending_reminders(PHONE) == [] and len(bot.db.pending_reminders(AMA)) == 1
+    webhook(client, text_msg("T1 due 6pm"))
+    assert "is due" in " ".join(m[2] for m in wa.sent[-2:]) and len(bot.db.pending_reminders(AMA)) == 1
+    webhook(client, text_msg("T1 done"))                          # finished: no reminder goes off later
+    assert bot.db.pending_reminders(AMA) == [] and wa.sent[-1][1] == PHONE
+    webhook(client, text_msg("reopen T1"))
+    assert bot.db.card_by_number(PHONE, 1)["stage"] == "todo" and len(bot.db.pending_reminders(AMA)) == 1
+    rid = bot.db.pending_reminders(AMA)[0]["id"]
+    webhook(client, as_ama(text_msg(f"done {rid}")))               # done early, by the reminder's number
+    assert bot.db.card_by_number(PHONE, 1)["stage"] == "done"
+    webhook(client, text_msg("move 1 to doing"))
+    webhook(client, text_msg("T1 no date"))
+    assert bot.db.pending_reminders(AMA) == [] and bot.db.card_by_number(PHONE, 1)["due_at"] is None
+    webhook(client, text_msg("T1 rename Print 200 flyers"))
+    webhook(client, text_msg("T1 for nobody"))
+    webhook(client, text_msg("new project Website"))
+    webhook(client, text_msg("move T1 to website"))
+    card = bot.db.card_by_number(PHONE, 1)
+    assert card["title"] == "Print 200 flyers" and card["assignee"] is None
+    assert bot.db.project(card["project_id"])["name"] == "Website"
+    webhook(client, text_msg("T1 banana"))
+    assert "With *T1* you can send" in wa.last_text()
+    webhook(client, text_msg("add task Call the bank | | me | -3 | repeats"))     # two projects: ask which
+    assert "Which project" in wa.last_text() and bot.db.count_cards(PHONE) == 1
+    shop = next(p for p in bot.db.projects(PHONE) if p["name"] == "Shop")
+    webhook(client, tap(f"bd:into:{shop['id']}"))
+    assert "That time has passed" in wa.last_text() and "happens once" in wa.last_text()
+    webhook(client, tap(f"bd:into:{shop['id']}"))                 # tapped twice: added once
+    assert "send that task again" in wa.last_text() and bot.db.count_cards(PHONE) == 2
+    webhook(client, text_msg("my tasks"))
+    assert "*T2* Call the bank · Shop" in wa.last_text() and "T1" not in wa.last_text()
+
+
+def test_projects_belong_to_one_team(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("new project Shop"))
+    webhook(client, text_msg("add task Secret plan"))
+    card, project = bot.db.card_by_number(PHONE, 1), bot.db.projects(PHONE)[0]
+    other = "233209999999"
+    bot.extend_subscription(other, plan="business")               # another business
+    for action in (f"open:{card['id']}", f"done:{card['id']}", f"del:{card['id']}", f"board:{project['id']}",
+                   f"delp:{project['id']}"):
+        webhook(client, {**tap(f"bd:{action}"), "from": other})
+        assert "is gone" in wa.last_text() and "Secret" not in wa.last_text()
+    webhook(client, {**text_msg("T1"), "from": other})
+    assert "couldn't find" in wa.last_text()
+    personal = "233208888888"
+    bot.extend_subscription(personal)
+    webhook(client, {**tap(f"bd:open:{card['id']}"), "from": personal})
+    assert "part of VIVID Business" in wa.last_text()
+    webhook(client, {**text_msg("projects"), "from": personal})
+    assert wa.sent[-1][3] == [("buy:business", "🏢 Get Business")]
+
+    webhook(client, as_ama(text_msg("delete T1")))                # not hers, and she isn't the owner
+    assert "Only" in wa.last_text()
+    webhook(client, as_ama(tap(f"bd:delp:{project['id']}")))
+    assert "Only" in wa.last_text() and bot.db.project(project["id"])
+    webhook(client, text_msg("delete project shop"))
+    assert "can't be undone" in wa.last_text() and bot.db.project(project["id"])
+    webhook(client, tap(f"bd:delp:{project['id']}"))
+    assert bot.db.projects(PHONE) == [] and bot.db.count_cards(PHONE) == 0
+
+
+def test_leaving_and_quiet_people_on_a_board(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("new project Shop"))
+    bot.db._exec("UPDATE users SET last_inbound_at = ? WHERE phone = ?", (iso(utcnow() - timedelta(days=2)), AMA))
+    webhook(client, text_msg("add task Buy paint | | Ama | 5"))
+    kind, to, text, payloads = wa.sent[-1]                        # outside 24 hours: the approved template
+    assert (kind, to) == ("template", AMA) and "gave you T1" in text and payloads[0].startswith("bd:done:")
+    before = len(wa.sent)
+    webhook(client, text_msg("T1 comment hello"))
+    assert all(m[1] == PHONE for m in wa.sent[before:])           # small updates wait on the board
+    webhook(client, as_ama(text_msg("T1 comment on it")))
+    webhook(client, as_ama(text_msg("stop others")))              # her choice is respected
+    before = len(wa.sent)
+    webhook(client, text_msg("add task Sweep | | Ama | 5"))
+    assert all(m[1] == PHONE for m in wa.sent[before:]) and bot.db.pending_reminders(AMA) == []
+    webhook(client, as_ama(text_msg("leave team")))
+    assert "2 project tasks have nobody now" in wa.last_text() and bot.db.cards_of(PHONE, AMA) == []
+    webhook(client, as_ama(text_msg("T1")))
+    assert "Buy paint" not in wa.last_text()
+    bot.db.delete_user_data(AMA)
+    assert [c["author"] for c in bot.db.card_comments(bot.db.card_by_number(PHONE, 1)["id"])] == [PHONE]
+    bot.db.delete_user_data(PHONE)
+    for table in ("projects", "cards", "card_checks", "card_comments"):
+        assert bot.db._exec(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_big_boards_fit_in_whatsapp_and_notes_stay_notes(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("new project Shop"))
+    for i in range(30):
+        webhook(client, text_msg(f"add task Job number {i} with a rather long title that is meant to fill the whole message | | Ama"))
+    webhook(client, text_msg("board shop"))
+    assert "Tap to pick one" in wa.last_text() and "…and 18 more" in wa.sent[-2][2]
+    webhook(client, as_ama(text_msg("my tasks")))
+    assert wa.lists[-1][0] == AMA and len(wa.lists[-1][2]) == 10
+    for text in ("Board meeting Friday 10am at head office", "new project idea: sell cakes at the school gate every week",
+                 "Task 5 questions for tomorrow's maths class are hard", "move 3 bags to Tema", "project manager's number is 0244"):
+        assert not bot.team.board.handle(PHONE, text, text.lower()), text
+
+
+def test_a_spoken_task_goes_on_the_board(env):
+    client, bot, wa = board_team(env)
+    webhook(client, text_msg("new project Shop"))
+    bot.english_asr = type("ASR", (), {"enabled": True, "transcribe": lambda self, *a: "Add task, sweep the shop"})()
+    webhook(client, voice_msg())
+    assert bot.db.card_by_number(PHONE, 1)["title"] == "sweep the shop"

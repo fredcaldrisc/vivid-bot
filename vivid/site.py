@@ -171,6 +171,7 @@ def _product_cards(plans: dict, premium_enabled: bool) -> str:
 <div class="product biz"><h2>🏢 {BOT_NAME} Business</h2>
   <p class="muted">For small businesses and their teams.</p>
   <ul><li>Customer callbacks</li><li>Payments customers owe you</li><li>Deliveries and orders</li>
+  <li>Projects on a board: To do, Doing, Done</li>
   <li>Staff tasks, with a message when each is done</li><li>Reminders to one person, the team or a group</li></ul>
   <p><b>{biz.price_text}</b> for {biz.days} days<br>One payment covers up to <b>{biz.people} people</b></p>
   <a class="btn btn-ghost" href="/business">See {BOT_NAME} Business</a></div>
@@ -243,6 +244,9 @@ unlimited SMS backup and the transcriber. <a href="/pricing">See pricing</a>.</p
 
 
 BUSINESS_FEATURES = [
+    ("📋 Projects on a board", "Every project has three lists: To do, Doing and Done. Move a task with one tap, and the whole team sees where the work stands, all inside WhatsApp."),
+    ("📝 Tasks with everything in them", "“Add task buy paint to Shop opening for Ama by Friday 5pm.” Each task has a person, a due date, a checklist, comments and an urgent mark. Ama is told, and reminded when it's due."),
+    ("📊 Progress at a glance", "Send “progress” to see how far each project is, what's late, and who has too much to do. Send “my tasks” for your own list."),
     ("📞 Customer callbacks", "“Ama, about her invoice, Friday 10am.” VIVID reminds you to call, with the details in front of you."),
     ("💵 Payments owed", "Keep a list of who owes you and how much, and get reminded to follow up. Mark it done when they pay."),
     ("🚚 Deliveries", "What goes out or comes in, where and when, so no customer is left waiting."),
@@ -271,6 +275,9 @@ def business_page(plans: dict) -> str:
   <div class="you">Remind Kofi to deliver 3 cartons to Tema tomorrow 2pm</div>
   <div class="bot">✅ I'll remind <b>Kofi</b><br>📝 deliver 3 cartons to Tema<br>🕐 Tomorrow 2:00 PM</div>
   <div class="bot">✅ <b>Kofi</b> did it: deliver 3 cartons to Tema</div>
+  <div class="you">board Shop opening</div>
+  <div class="bot">📋 <b>Shop opening</b><br>▓▓▓░░░ 2 of 4 done<br><br>🔵 <b>To do</b> (1)<br><b>T4</b> 🔴 Print the signboard · Kofi · Fri 5:00 PM<br>
+    🟡 <b>Doing</b> (1)<br><b>T2</b> Paint the walls · Ama · ☑️ 1/3<br>🟢 <b>Done</b> (2)<br><b>T1</b> Pay the rent · Yaw<br><b>T3</b> Buy shelves · Kofi</div>
   <div class="you">payments</div>
   <div class="bot">💵 <b>Payments owed to you</b><br><b>14</b>. collect payment from Mr Mensah · Mon 9:00 AM<br>
     <b>17</b>. collect payment from Esi · Wed 10:00 AM</div>
@@ -280,12 +287,14 @@ def business_page(plans: dict) -> str:
 <ol class="steps">
   <li><b>Send “business”</b> to {BOT_NAME} on WhatsApp and tap <b>Get Business</b> to pay.</li>
   <li><b>Add your staff.</b> Send “add staff Ama 0241234567” and forward the invitation. Ama joins with one tap.</li>
-  <li><b>Set the work.</b> Send “remind Ama to…” or “remind staff to…”. Send “business” to add a callback, payment,
+  <li><b>Set the work.</b> Send “remind Ama to…” or “remind staff to…”. Send “new project Shop opening” to
+      start a board, and “business” to add a callback, payment,
       delivery or order.</li>
 </ol>
 
 <h2>What you see, and what you don't</h2>
-<p>You see the tasks <b>you</b> set and whether they're done or missed. You never see a staff member's own reminders,
+<p>Everyone in the team sees the projects and the tasks on them. You also see the reminders <b>you</b> set for staff and
+whether they're done or missed. You never see a staff member's own reminders,
 notes or voice notes. Everyone chooses to join, and can leave at any time.</p>
 <div class="cta">{_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}</div>"""
     return layout(biz.title, main)
@@ -293,6 +302,7 @@ notes or voice notes. Everyone chooses to join, and can leave at any time.</p>
 
 def how_it_works_page(trial_days: int = 0, business: bool = False) -> str:
     biz_card = ("""  <li class="card"><h3>business · add staff · tasks</h3><p>VIVID Business: your tools, your team and the tasks you set.</p></li>
+  <li class="card"><h3>projects · my tasks · progress</h3><p>VIVID Business: your team's boards, what's yours to do, and how far each project is.</p></li>
 """ if business else "")
     new_here = (f"New here? Your first <b>{trial_days} days are free</b>, with no payment needed. After that, "
                 f"{BOT_NAME} sends you a link to subscribe with mobile money (Ghana) or card."

@@ -177,8 +177,11 @@ def privacy_page() -> str:
 <p>If someone adds you to their team, we keep your number and the name they gave you, and they see that you're in the
 team. They see the reminders they set for you and whether each is upcoming, done or missed. They <b>can't</b> see
 your own reminders, notes, voice notes or transcripts. You can leave at any time by sending <b>leave team</b>.</p>
-<p>Details a business writes in its reminders, such as a customer's name or what they owe, are kept like any other
-reminder. {BOT_NAME} never contacts those customers.</p>
+<p>Projects are shared: everyone in the team sees the tasks on them, who has each one, and the comments. If you leave the team,
+what you wrote there stays with it. If you delete your data, your comments are deleted and your name comes off the tasks; if
+the owner deletes theirs, the projects are deleted.</p>
+<p>Details a business writes in its reminders and projects, such as a customer's name or what they owe, are kept like any other
+entry. {BOT_NAME} never contacts those customers.</p>
 
 <h2>Kuu, the website chatbot</h2>
 <p>When you ask Kuu a question on our website, your question and the last few messages of that chat are sent to

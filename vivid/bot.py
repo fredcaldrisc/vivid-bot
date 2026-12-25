@@ -587,6 +587,8 @@ class VividBot:
             return
         if (match := DONE_RE.match(command)) and (early := self.db.finish_early(phone, int(match.group(1)))):
             self._book_next(early)
+            if early.get("card_id"):
+                self.team.board.reminder_done(phone, early)
             self.say(phone, f"✅ Done early: *{early['task']}*. I won't remind you about it.")
             return
         if match := DONE_RE.match(command):
@@ -632,6 +634,9 @@ class VividBot:
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
+        if action == "bd":  # project boards (VIVID Business)
+            self.team.board.button(phone, raw_id)
+            return
         if action == "tr":  # language buttons from the first version of the transcriber
             user = self.db.get_user(phone)
             if user and self.is_subscribed(user):
@@ -753,7 +758,11 @@ class VividBot:
                     marked += 1
                 except Exception:
                     log.warning("Could not put ✅ on a message of reminder %s", reminder_id, exc_info=True)
-            self._tell_setter(phone, reminder_id)
+            reminder = self.db.get_reminder(reminder_id)
+            if reminder.get("card_id"):
+                self.team.board.reminder_done(phone, reminder)      # moves the task and tells the team
+            else:
+                self._tell_setter(phone, reminder_id)
             auntie = (self.db.get_user(phone) or {}).get("personality") == "auntie"
             if not marked:
                 self.say(phone, f"✅ Well done! Reminder #{reminder_id} marked as *Done*.")
@@ -1213,6 +1222,10 @@ class VividBot:
         except AIError:
             log.exception("understand failed")
             self.say(phone, "Sorry, I'm having trouble right now. Please try again in a minute. 🙏")
+            return
+
+        # "Add task buy paint for Ama by Friday", said instead of typed.
+        if voice and self.team.board.handle(phone, text, " ".join(text.lower().split())):
             return
 
         if voice and result.intent == "chat":        # nothing clear to keep or do: say what was heard, and ask
@@ -1783,6 +1796,11 @@ class VividBot:
 
     def local_time(self, when: datetime) -> str:
         return fmt_time(when.astimezone(self.tz))
+
+    def _in_window(self, phone: str) -> bool:
+        """They wrote to VIVID in the last 24 hours, so an ordinary message may be sent."""
+        last = parse_iso((self.db.get_user(phone) or {}).get("last_inbound_at"))
+        return last is not None and utcnow() - last < SERVICE_WINDOW
 
     def notify(self, phone: str, text: str, sms: bool = False) -> bool:
         """An account message VIVID starts itself: WhatsApp if possible, the approved template outside the

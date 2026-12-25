@@ -177,6 +177,32 @@ class Understanding(BaseModel):
         return self.intent == "reminder"
 
 
+TASK_SYSTEM = """You read one message that adds a task to a small team's project board in VIVID, a WhatsApp assistant in
+Ghana and Nigeria. Extract:
+- title: the task itself, short and clear, in the user's words, without the project, the person it's given to, the
+  deadline or the checklist. Customers, places and amounts stay in the title ("deliver 3 cartons to Tema").
+- project: the project it belongs to. If it matches one in the list of projects (allow typos), copy that name exactly.
+  If they clearly name a project that isn't in the list ("to the Easter sale project"), give that name. A place or a
+  customer is not a project. Empty string if none.
+- person: who should do it. If it matches the list of people, copy that name exactly; "me" if it's the user; otherwise
+  the name as written. Empty string if nobody is given the task. A customer the task is about is not the person.
+- due_local: the deadline as "YYYY-MM-DDTHH:MM" local time, resolved against the current local time you are given; 08:00
+  if there's a day but no time. Empty string if there's no deadline.
+- urgent: true only if they say it's urgent, important, top priority or ASAP.
+- checklist: the smaller steps, only if they list some. Otherwise empty.
+- repeats: true if it should happen again and again ("every Monday", "daily")."""
+
+
+class TaskDraft(BaseModel):
+    title: str
+    project: str
+    person: str
+    due_local: str = Field(description='"YYYY-MM-DDTHH:MM" local time, or empty string')
+    urgent: bool
+    checklist: list[str]
+    repeats: bool
+
+
 class Rewrite(BaseModel):
     message: str
 
@@ -221,6 +247,12 @@ class ReminderAI:
             + f"User message:\n{text}"
         )
         return self._parse(UNDERSTAND_SYSTEM, content, Understanding)
+
+    def read_task(self, text: str, now_local: datetime, projects: list[str], people: list[str]) -> TaskDraft:
+        """A new task for a VIVID Business project board."""
+        content = (f"Current local time: {now_local.strftime('%A %Y-%m-%d %H:%M')} ({now_local.tzinfo})\n"
+                   f"Projects: {'; '.join(projects) or '(none yet)'}\nPeople: {'; '.join(people)}\n\nTask message:\n{text}")
+        return self._parse(TASK_SYSTEM, content, TaskDraft)
 
     def rewrite(self, vivid_description: str, task: str) -> str:
         content = f"Task: {task}\nVivid description from the user:\n{vivid_description}"

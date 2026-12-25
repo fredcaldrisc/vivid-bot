@@ -162,6 +162,12 @@ VIVID, the website and Kuu then show naira to Nigerians. Anyone in Nigeria on au
 | `team` · `remove staff Ama` · `leave team` | Who's in the team |
 | `remind Ama to ...` · `remind staff to ...` · `tasks` | Staff tasks, and what's done, due or missed |
 | `callbacks` · `payments` · `deliveries` · `orders` | What's still open (`done 4` works before it's due too) |
+| `projects` · `board Shop opening` · `new project ...` · `delete project ...` | Boards with To do, Doing and Done (`vivid/board.py`), seen by the whole team |
+| `add task buy paint to Shop opening for Ama by Friday 5pm` | A new task (typed or a voice note), read by `ReminderAI.read_task`; it gets a number such as T4 |
+| `T4` · `T4 doing` · `T4 done` · `T4 for Kofi` · `T4 due Monday 9am` · `T4 check a, b` · `T4 tick 1` · `T4 comment ...` · `T4 urgent` · `T4 rename ...` · `T4 delete` | Everything about one task |
+| `my tasks` · `progress` | Your own tasks; how far each project is and who has what |
+
+A task with a due date books an ordinary reminder (`reminders.card_id`), and Done on either finishes both. Someone given a task is told straight away, with the `vivid_reminder` template if they haven't written in 24 hours. Comments and "finished" updates only go to people inside that window, so they cost nothing.
 
 Staff have Standard features while the owner's plan is active. The owner never sees a member's own reminders or notes. Personal and Business days are converted by price when someone changes product (`extend_subscription`).
 

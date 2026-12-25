@@ -97,6 +97,13 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
                      "staff Ama\" removes someone; staff can send \"leave team\". The owner can't see staff's own reminders or "
                      f"notes. {biz.title} doesn't include the transcriber or unlimited SMS backup. Personal days left are "
                      "turned into Business days of the same value when someone moves up. The free trial has the Standard features.")
+        lines.append(f"- {biz.title} projects, all inside WhatsApp (there is no separate board website or app): \"new project "
+                     "Shop opening\" makes one; \"add task buy paint to Shop opening for Ama by Friday 5pm\" adds a task and gives "
+                     "it a number such as T4; \"projects\" lists the boards and \"board Shop opening\" shows one. Then \"T4 doing\", "
+                     "\"T4 done\", \"T4 for Kofi\", \"T4 due Monday 9am\", \"T4 check buy nails, buy brushes\" (a checklist), \"T4 tick 1\", "
+                     "\"T4 comment ...\", \"T4 urgent\" and \"T4 delete\". Everyone in the team sees every project and can add and move "
+                     "tasks; only the owner or whoever made something can delete it. There are no file attachments, custom lists or "
+                     "timeline charts, and it doesn't connect to other project apps.")
         lines += [f"- {biz.title}, {t.split(' ', 1)[1]}: {x}" for t, x in site.BUSINESS_FEATURES]
     if trial_days > 0:
         lines.append(f"- Free trial: {trial_days} days, once per WhatsApp number, no payment or card needed. "
