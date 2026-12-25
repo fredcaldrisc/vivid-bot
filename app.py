@@ -69,9 +69,10 @@ def build_bot(settings: Settings) -> VividBot:
         whatsapp=WhatsApp(settings.whatsapp_token, settings.phone_number_id, settings.graph_version),
         ai=ReminderAI(settings.anthropic_model, fast_model=settings.anthropic_fast_model),
         transcriber=Transcriber(settings.asr_url, settings.asr_key),
-        payments=Paystack(settings.paystack_secret, callback),
+        payments=Paystack(settings.paystack_secret, callback, settings.paystack_ng_secret),
         sms=ArkeselSMS(settings.arkesel_api_key, settings.sms_sender),
         plans=settings.plans,
+        naira_plans=settings.naira_plans,
         premium_enabled=settings.premium_enabled,
         auto_renew=settings.auto_renew,
         trial_days=settings.trial_days,
@@ -112,6 +113,7 @@ def build_kuu(settings: Settings) -> Kuu | None:
     return Kuu(settings.plans, settings.premium_enabled, settings.trial_days,
                model=settings.anthropic_fast_model or settings.anthropic_model,
                twi_model=settings.anthropic_model,
+               naira_plans=settings.naira_plans,
                daily_limit=settings.site_chat_daily_limit, twi_daily_limit=settings.site_chat_twi_limit)
 
 
@@ -141,7 +143,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     # Public website. Prices and lengths come from STANDARD_/PREMIUM_PRICE_PESEWAS and STANDARD_/PREMIUM_DAYS.
     @app.get("/")
     def home():
-        return site.home_page(settings.plans, settings.premium_enabled, settings.trial_days)
+        return site.home_page(settings.plans, settings.premium_enabled, settings.trial_days, settings.naira_plans)
 
     @app.get("/how-it-works")
     def how_it_works():
@@ -149,7 +151,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
 
     @app.get("/pricing")
     def pricing():
-        return site.pricing_page(settings.plans, settings.premium_enabled, settings.trial_days)
+        return site.pricing_page(settings.plans, settings.premium_enabled, settings.trial_days, settings.naira_plans)
 
     @app.get("/logo.png")
     @app.get("/logo-<size>.png")
@@ -267,7 +269,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
 
     @app.get("/terms")
     def terms():
-        return pages.terms_page()
+        return pages.terms_page(naira=settings.naira_plans is not None)
 
     @app.get("/data-deletion")
     def data_deletion():

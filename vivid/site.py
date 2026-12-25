@@ -132,7 +132,18 @@ def _trial_text(trial_days: int) -> str:
     return f"Try it free for {trial_days} days. No payment needed to start." if trial_days > 0 else ""
 
 
-def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
+def _nigeria_answer(naira_plans: dict | None, premium_enabled: bool) -> str:
+    if not naira_plans:
+        return ("Yes, by card. The price is in Ghana cedis (GHS); your bank converts it to naira, and may add its own "
+                "charge. Your card must be allowed to pay abroad.")
+    std, pre = naira_plans["standard"], naira_plans["premium"]
+    more = f" and {pre.name} is <b>{pre.price_text}</b> for {pre.days} days" if premium_enabled else ""
+    return (f"Yes, in naira, with <b>OPay</b>, your bank or a card. On Nigerian numbers {std.name} is "
+            f"<b>{std.price_text}</b> for {std.days} days{more}. To use OPay, open the payment link, choose "
+            "<b>Bank</b>, then <b>OPay</b>.")
+
+
+def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, naira_plans: dict | None = None) -> str:
     trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
     hero = f"""<section class="hero"><div class="wrap welcome">
   <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit with a {BOT_NAME} pin, arms folded" width="760" height="1000">
@@ -163,7 +174,7 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) ->
 
 <h2>Simple pricing</h2>
 <p>{_trial_text(trial_days) + " Then " if trial_days > 0 else ""}{_plans_summary(plans, premium_enabled)}.
-Pay with mobile money or card in Ghana, or by card in Nigeria. <a href="/pricing">See pricing</a>.</p>
+Pay with mobile money or card in Ghana, or {"with OPay, bank or card" if naira_plans else "by card"} in Nigeria. <a href="/pricing">See pricing</a>.</p>
 {_cta()}"""
     return layout(f"{PRODUCT_NAME} on WhatsApp", main, hero)
 
@@ -249,7 +260,7 @@ def _plan_card(plan, number: int) -> str:
 </div>"""
 
 
-def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
+def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, naira_plans: dict | None = None) -> str:
     std, pre = plans["standard"], plans["premium"]
     trial = (f'<p class="trial-box">🎁 <b>{trial_days}-day free trial.</b> Message {BOT_NAME} on WhatsApp and '
              f"start straight away. No payment, no card. Subscribe when the trial ends.</p>"
@@ -276,8 +287,7 @@ def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0)
 <p>Message {BOT_NAME} on WhatsApp and reply <b>1</b>. {BOT_NAME} sends you a secure Paystack link where you pay
 with mobile money or card, and confirms on WhatsApp as soon as the payment goes through.</p>
 <h2>Can I pay from Nigeria?</h2>
-<p>Yes, by card. The price is in Ghana cedis (GHS); your bank converts it to naira, and may add its own charge. Your card
-must be allowed to pay abroad.</p>
+<p>{_nigeria_answer(naira_plans, premium_enabled)}</p>
 <h2>Can it renew by itself?</h2>
 <p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
 end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes
@@ -301,8 +311,7 @@ your plan runs to its end date. You can also
 sends you a secure Paystack link where you pay with mobile money or card, and confirms on WhatsApp as soon as
 the payment goes through. Already on {std.name}? Send <b>premium</b> to upgrade.</p>
 <h2>Can I pay from Nigeria?</h2>
-<p>Yes, by card. The price is in Ghana cedis (GHS); your bank converts it to naira, and may add its own charge. Your card
-must be allowed to pay abroad.</p>
+<p>{_nigeria_answer(naira_plans, premium_enabled)}</p>
 <h2>Can it renew by itself?</h2>
 <p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
 end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes

@@ -136,10 +136,19 @@ The country comes from the WhatsApp number (`vivid/countries.py`): +234 is Niger
 |---|---|---|
 | Clock | Africa/Accra | Africa/Lagos (1 hour ahead) |
 | Language | English or Twi | English |
-| Payment | Mobile money or card | Card only, in GHS (Paystack Ghana can't charge naira) |
+| Payment | Mobile money or card | Card, in GHS. With a Nigerian Paystack key: OPay, bank or card, in naira |
 | SMS backup | Yes | Off until `SMS_COUNTRIES=233,234` |
 
-Nigerian cards need **international payments** switched on in the Paystack dashboard.
+Until naira is set up, Nigerian cards need **international payments** switched on in the Paystack dashboard.
+
+### OPay and naira
+A Ghanaian Paystack business can't take naira, and Paystack only offers OPay for naira. To switch it on:
+1. Open a Paystack business registered in **Nigeria** (Paystack asks for Nigerian company papers and a director's BVN).
+2. In its dashboard, Settings > Preferences, tick **Bank**. OPay is inside "Pay with Bank".
+3. Set its webhook URL to `https://YOUR-DOMAIN/paystack/webhook`, the same as the Ghanaian one.
+4. Put its secret key in `PAYSTACK_NG_SECRET_KEY`, and the prices in `STANDARD_PRICE_NAIRA` / `PREMIUM_PRICE_NAIRA`.
+
+VIVID, the website and Kuu then show naira to Nigerians. Anyone in Nigeria on auto-renew in cedis is asked to choose again.
 
 ## Auto-renew
 

@@ -211,7 +211,9 @@ used once per number.</p>
 """)
 
 
-def terms_page() -> str:
+def terms_page(naira: bool = False) -> str:
+    prices = "in Ghana cedis (GHS), or in naira (₦) for Nigerian numbers" if naira else "in Ghana cedis (GHS)"
+    example = "" if naira else ", such as Nigeria"
     return _page("Terms of service", f"""
 <p>By using {BOT_NAME} you agree to these terms.</p>
 <h2>The service</h2>
@@ -232,7 +234,7 @@ names and figures before you rely on them.</p>
 <h2>Subscriptions</h2>
 <p>A subscription gives access for the period shown when you pay. If you paid once, it ends by itself
 unless you pay again.</p>
-<p>Prices are in Ghana cedis (GHS). If you pay with a card from another country, such as Nigeria, your bank converts
+<p>Prices are {prices}. If you pay with a card from another country{example}, your bank converts
 the amount and may add its own charges.</p>
 <h2>Auto-renew</h2>
 <p>Auto-renew is optional and works with cards only. If you choose it when you pay, you allow us to take the same price

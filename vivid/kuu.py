@@ -80,7 +80,7 @@ FACTS
 {facts}"""
 
 
-def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
+def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict | None = None) -> str:
     """What Kuu knows. Built from the same settings and texts as the website, so the two always agree."""
     std, pre = plans["standard"], plans["premium"]
     lines = [f"- {plan.name} plan: {plan.price_text} for {plan.days} days. Includes: {'; '.join(plan.features)}."
@@ -93,11 +93,19 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int) -> str:
     else:
         lines.append(f"- To subscribe: message {BOT_NAME} on WhatsApp and reply 1 for {std.name}. {std.name} is the "
                      f"plan people can buy at the moment; {pre.name} can't be bought right now.")
+    if naira_plans:
+        nstd, npre = naira_plans["standard"], naira_plans["premium"]
+        nigeria = (f"- In Nigeria: people pay in naira: {nstd.name} is {nstd.price_text} for {nstd.days} days and "
+                   f"{npre.name} is {npre.price_text} for {npre.days} days. They can pay once with OPay, their bank or a "
+                   "card (for OPay: open the payment link, choose Bank, then OPay), or choose auto-renew, by card only.")
+    else:
+        nigeria = ("- In Nigeria: payment is by card only. The price is in Ghana cedis (GHS) and the person's bank "
+                   "converts it to naira at its own rate, so never state a naira price. If asked for one, say only their "
+                   f"bank can tell them; {BOT_NAME} can't give a naira amount either. The card must be allowed to pay abroad.")
     lines += [
         f"- {BOT_NAME} is for WhatsApp numbers in Ghana (+233) and Nigeria (+234). Reminders follow the clock of the "
         "person's own country. It works mainly in English; Twi is also understood in Ghana.",
-        "- In Nigeria: payment is by card only. The price is in Ghana cedis (GHS) and the person's bank converts it to "
-        "naira, so never state a naira price. The card must be allowed to pay abroad. SMS backup is for Ghana numbers only.",
+        nigeria + " SMS backup is for Ghana numbers only.",
         "- In Ghana, payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no "
         "contract. When paying, people choose: \"Pay once\" (mobile money or card; the plan simply ends unless they pay "
         "again) or \"Auto-renew\" (the same amount is taken from their card at the end of each period until they stop it).",
@@ -127,10 +135,11 @@ class KuuBusy(Exception):
 class Kuu:
     def __init__(self, plans: dict, premium_enabled: bool, trial_days: int, model: str = "claude-haiku-5-5",
                  twi_model: str = "claude-opus-5-5",
-                 daily_limit: int = 500, twi_daily_limit: int = 100, per_visitor: int = 15, client: anthropic.Anthropic | None = None):
+                 daily_limit: int = 500, twi_daily_limit: int = 100, per_visitor: int = 15, client: anthropic.Anthropic | None = None,
+                 naira_plans: dict | None = None):
         self.system = RULES.format(name=NAME, bot=BOT_NAME, product=PRODUCT_NAME, number=site.whatsapp_number(),
                                    email=contact_email(),
-                                   facts=facts(plans, premium_enabled, trial_days))
+                                   facts=facts(plans, premium_enabled, trial_days, naira_plans))
         self.model = model
         self.twi_model = twi_model        # writes far more natural Twi
         self.daily_limit = daily_limit    # answers a day for the whole site: caps what Kuu can cost

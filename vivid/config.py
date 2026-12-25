@@ -63,6 +63,11 @@ class Settings:
 
     # Subscriptions (Paystack, supports Ghana mobile money)
     paystack_secret: str = field(default_factory=lambda: _secret("PAYSTACK_SECRET_KEY"))
+    # A second Paystack business, registered in Nigeria, lets Nigerian numbers pay in naira: OPay, bank or card.
+    # Without its key they pay the cedi price by card.
+    paystack_ng_secret: str = field(default_factory=lambda: _secret("PAYSTACK_NG_SECRET_KEY"))
+    standard_price_naira: int = field(default_factory=lambda: int(os.environ.get("STANDARD_PRICE_NAIRA", "3500")))
+    premium_price_naira: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_NAIRA", "8000")))
     # Plans (pesewas: 3000 = GHS 30).
     standard_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("STANDARD_PRICE_PESEWAS", "3000")))
     premium_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_PESEWAS", "7000")))
@@ -100,6 +105,18 @@ class Settings:
         return build_plans(self.standard_price_pesewas, self.premium_price_pesewas,
                            self.standard_days, self.premium_days, self.premium_sms_backups,
                            self.standard_sms_backups)
+
+    @property
+    def naira_plans(self):
+        """The plans in naira, or None while Nigerians still pay in cedis."""
+        from .plans import build_plans
+
+        if not self.paystack_ng_secret:
+            return None
+        return build_plans(self.standard_price_naira * 100, self.premium_price_naira * 100,
+                           self.standard_days, self.premium_days, self.premium_sms_backups,
+                           self.standard_sms_backups, currency="NGN")
+
     # Offer "auto-renew by card" when people pay (Paystack can't auto-charge mobile money).
     auto_renew: bool = field(default_factory=lambda: _bool("AUTO_RENEW", "true"))
     public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", ""))

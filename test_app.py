@@ -1874,8 +1874,9 @@ class FakePaystack:
     def look_up(self, reference):
         return {"status": self.found.get(reference, "not_found")}
 
-    def deactivate_card(self, authorization):
+    def deactivate_card(self, authorization, currency="GHS"):
         self.removed.append(authorization)
+        self.removed_from = currency
 
 
 CARD = {"authorization": {"authorization_code": "AUTH_1", "reusable": True, "channel": "card", "brand": "visa",
@@ -2299,3 +2300,97 @@ def test_ghanaian_can_remind_and_gift_a_nigerian(env, monkeypatch):
     monkeypatch.setattr(bot.payments, "create_checkout", lambda phone, plan, gift_to=None: ("g1", f"https://pay/{gift_to}"))
     webhook(client, text_msg("gift 08031234567"))
     assert f"https://pay/{NAIJA}" in wa.last_text() and "for 08031234567" in wa.last_text()
+
+
+def naira(bot):
+    from vivid.plans import build_plans
+    bot.payments.ng_secret = "sk_test_ng"
+    bot.naira_plans = build_plans(350000, 800000, 30, 30, currency="NGN")
+
+
+def test_nigerian_pays_in_naira_with_opay(env, monkeypatch):
+    from types import SimpleNamespace as N
+    from vivid import payments
+    client, bot, wa = env
+    naira(bot)
+    sent = []
+    monkeypatch.setattr(payments.requests, "post", lambda url, json, headers, timeout: sent.append((json, headers)) or N(
+        status_code=200, json=lambda: {"data": {"authorization_url": "https://pay.example/x"}}))
+    webhook(client, from_nigeria(text_msg("hi")))
+    webhook(client, from_nigeria(text_msg("1")))
+    offer = wa.last_text()
+    assert "₦3,500 for 30 days" in offer and "Pay once* (OPay, bank or card)" in offer
+    assert "GHS" not in offer and "cedis" not in offer
+    webhook(client, from_nigeria(tap("pay:standard:once")))
+    order, headers = sent[-1]
+    assert order["amount"] == 350000 and order["currency"] == "NGN" and order["channels"] == ["card", "bank"]
+    assert headers["Authorization"] == "Bearer sk_test_ng" and "then *OPay*" in wa.last_text()
+
+    # Paid: the Nigerian business signs the webhook with its own key.
+    body = json.dumps({"event": "charge.success", "data": {"reference": order["reference"], "currency": "NGN",
+                                                          "authorization": {"channel": "bank"}}}).encode()
+    def pay(key):
+        sig = hmac.new(key, body, hashlib.sha512).hexdigest()
+        return client.post("/paystack/webhook", data=body, content_type="application/json",
+                           headers={"x-paystack-signature": sig}).status_code
+    assert pay(b"someone-else") == 401 and pay(b"") == 401
+    assert pay(b"sk_test_ng") == 200 and "Payment received" in wa.last_text()
+
+    webhook(client, from_nigeria(tap("pay:standard:auto")))
+    assert sent[-1][0]["channels"] == ["card"] and sent[-1][0]["currency"] == "NGN"
+    webhook(client, from_nigeria(text_msg("gift 08031234567")))
+
+    webhook(client, text_msg("hi"))                       # Ghana is unchanged
+    webhook(client, text_msg("1"))
+    assert "GHS 30" in wa.last_text() and "OPay" not in wa.last_text()
+    webhook(client, tap("pay:standard:once"))
+    order, headers = sent[-1]
+    assert order["currency"] == "GHS" and "channels" not in order and headers["Authorization"] == "Bearer sk_test_secret"
+    assert "OPay" not in wa.last_text()
+
+
+def test_naira_auto_renew_uses_the_nigerian_business(env, monkeypatch):
+    from types import SimpleNamespace as N
+    from vivid import payments
+    client, bot, wa = env
+    webhook(client, from_nigeria(text_msg("hi")))
+    calls = []
+    monkeypatch.setattr(payments.requests, "request", lambda method, url, json, timeout, headers: calls.append(
+        (url, json, headers["Authorization"])) or N(status_code=200, content=b"x", json=lambda: {
+            "status": True, "data": {"status": "success"}}))
+    with bot._as(NAIJA):
+        assert bot.renewals.save_card(NAIJA, bot.plans["standard"], {**CARD, "currency": "GHS"})    # before naira
+        naira(bot)
+        plan = bot.plans["standard"]
+        assert not bot.renewals.save_card(NAIJA, plan, {**CARD, "currency": "GHS"})     # an old cedi link
+        assert bot.db.get_user(NAIJA)["renew_terms"] != bot.renewals.terms(plan)        # so they are asked again
+        bot.renewals.forget(NAIJA)
+        assert calls[-1][2] == "Bearer sk_test_secret"           # the cedi card is removed where it was saved
+        assert bot.renewals.save_card(NAIJA, plan, {**CARD, "currency": "NGN"})
+        bot.extend_subscription(NAIJA, plan="standard")
+        bot.renewals._charge(bot.db.get_user(NAIJA), utcnow())
+        url, order, key = calls[-1]
+        assert order["currency"] == "NGN" and order["amount"] == 350000 and key == "Bearer sk_test_ng"
+        assert "₦3,500 was taken" in str(wa.sent[-1])
+        bot.payments.look_up(order["reference"])
+        assert calls[-1][2] == "Bearer sk_test_ng"
+        bot.payments.look_up("vivid-renew-233-1")
+        assert calls[-1][2] == "Bearer sk_test_secret"
+        bot.renewals.forget(NAIJA)
+        assert calls[-1][2] == "Bearer sk_test_ng"
+
+
+def test_website_and_kuu_mention_opay_only_when_it_works(monkeypatch):
+    from vivid import kuu, pages, site
+    for name in ("PAYSTACK_NG_SECRET_KEY", "STANDARD_PRICE_NAIRA", "PREMIUM_PRICE_NAIRA"):
+        monkeypatch.delenv(name, raising=False)
+    off = Settings()
+    assert off.naira_plans is None
+    on = Settings(paystack_ng_secret="sk_test_ng")
+    for s, shown in ((off, False), (on, True)):
+        for premium in (False, True):
+            texts = [site.home_page(s.plans, premium, 7, s.naira_plans), site.pricing_page(s.plans, premium, 7, s.naira_plans),
+                     kuu.facts(s.plans, premium, 7, s.naira_plans)]
+            assert all(("OPay" in t) is shown for t in texts)
+            assert all(("₦3,500" in t) is shown for t in texts[1:])
+        assert ("₦" in pages.terms_page(naira=s.naira_plans is not None)) is shown

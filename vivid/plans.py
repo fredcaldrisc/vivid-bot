@@ -22,6 +22,7 @@ class Plan:
     price_pesewas: int
     days: int
     sms_backups: int | None  # SMS sent per reminder when WhatsApp can't reach the phone (None = no limit)
+    currency: str = "GHS"    # "NGN": price_pesewas is in kobo
 
     @property
     def sms_text(self) -> str:
@@ -32,8 +33,10 @@ class Plan:
 
     @property
     def price_text(self) -> str:
-        cedis = self.price_pesewas / 100
-        return f"GHS {cedis:.0f}" if self.price_pesewas % 100 == 0 else f"GHS {cedis:.2f}"
+        amount = self.price_pesewas / 100
+        if self.currency == "NGN":
+            return f"₦{amount:,.0f}"
+        return f"GHS {amount:.0f}" if self.price_pesewas % 100 == 0 else f"GHS {amount:.2f}"
 
     @property
     def features(self) -> list[str]:
@@ -56,10 +59,11 @@ class Plan:
 
 
 def build_plans(standard_pesewas: int, premium_pesewas: int, standard_days: int, premium_days: int,
-                premium_sms: int | None = None, standard_sms: int | None = 5) -> dict[str, Plan]:
+                premium_sms: int | None = None, standard_sms: int | None = 5,
+                currency: str = "GHS") -> dict[str, Plan]:
     return {
-        STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, standard_sms),
-        PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms),
+        STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, standard_sms, currency),
+        PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms, currency),
     }
 
 

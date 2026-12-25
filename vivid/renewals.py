@@ -13,7 +13,6 @@ Rules that protect subscribers:
 
 import logging
 import re
-import uuid
 from datetime import timedelta
 
 from . import PRODUCT_NAME
@@ -43,20 +42,19 @@ class Renewals:
 
     # ---- choosing ----
     def terms(self, plan) -> str:
-        return f"{plan.price_pesewas}/{plan.days}"
+        return f"{'NGN' * (plan.currency == 'NGN')}{plan.price_pesewas}/{plan.days}"
 
     def is_on(self, user: dict | None) -> bool:
         return bool(user and user.get("renew_auth"))
 
     def offer(self, phone: str, plan) -> None:
         """The choice shown after someone picks a plan."""
-        country = self.bot.country
-        note = f"\n\n_{country.price_note}_" if country.price_note else ""
+        note = f"\n\n_{self.bot.price_note}_" if self.bot.price_note else ""
         self.bot.wa.send_buttons(
             phone,
             f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days. How would you like to pay?\n\n"
             f"🔁 *Auto-renew* (card only): {plan.price_text} now, then every {plan.days} days until you stop it.\n"
-            f"💵 *Pay once* ({country.pay_ways}): nothing is taken again. I'll remind you before it ends.{note}",
+            f"💵 *Pay once* ({self.bot.pay_ways}): nothing is taken again. I'll remind you before it ends.{note}",
             [(f"pay:{plan.key}:auto", "🔁 Auto-renew"), (f"pay:{plan.key}:once", "💵 Pay once")],
         )
 
@@ -80,28 +78,32 @@ class Renewals:
         code = auth.get("authorization_code")
         if not code or not auth.get("reusable") or auth.get("channel", "card") != "card":
             return False
-        old = (self.db.get_user(phone) or {}).get("renew_auth")
+        if data.get("currency", plan.currency) != plan.currency:    # paid on an old link, before naira prices
+            return False
+        user = self.db.get_user(phone) or {}
+        old = user.get("renew_auth")
         brand = (auth.get("brand") or "card").strip().title()
         self.db.set_renewal(phone, renew_auth=code, renew_plan=plan.key, renew_terms=self.terms(plan),
                             renew_card=f"{brand} ending {auth.get('last4') or '****'}",
                             renew_email=(data.get("customer") or {}).get("email") or self.payments.customer_email(phone))
         if old and old != code:
-            self._deactivate(old)
+            self._deactivate(old, user.get("renew_terms"))
         return True
 
     def forget(self, phone: str) -> bool:
         """Switches auto-renew off here and at Paystack. True if it was on."""
-        code = (self.db.get_user(phone) or {}).get("renew_auth")
+        user = self.db.get_user(phone) or {}
+        code = user.get("renew_auth")
         if not code:
             return False
         self.db.set_renewal(phone, renew_auth=None, renew_plan=None, renew_terms=None, renew_card=None,
                             renew_email=None)
-        self._deactivate(code)
+        self._deactivate(code, user.get("renew_terms"))
         return True
 
-    def _deactivate(self, code: str) -> None:
+    def _deactivate(self, code: str, terms: str | None) -> None:
         try:
-            self.payments.deactivate_card(code)
+            self.payments.deactivate_card(code, "NGN" if (terms or "").startswith("NGN") else "GHS")
         except Exception:
             log.exception("Paystack didn't deactivate a saved card; VIVID has forgotten it anyway")
 
@@ -183,7 +185,7 @@ class Renewals:
             self.forget(phone)
             return
         tries = (user.get("renew_tries") or 0) + 1
-        reference = f"vivid-renew-{phone}-{uuid.uuid4().hex[:10]}"
+        reference = self.payments.new_reference("renew", phone, plan)
         # Written down first: if VIVID stops halfway, the next pass looks this reference up instead of charging again.
         self.db.add_payment(reference, phone, plan.key, auto="renew")
         self.db.set_renewal(phone, renew_ref=reference, renew_tries=tries, renew_tried_at=iso(now))
@@ -214,9 +216,9 @@ class Renewals:
         self.db.set_renewal(phone, renew_ref=None)
         if (user.get("renew_tries") or 0) >= MAX_TRIES:
             self.forget(phone)
+            other = "OPay or " if self.bot.in_naira else "mobile money or " if self.bot.country.twi else ""
             self.bot.notify(phone, f"Your card payment for {PRODUCT_NAME} didn't go through after {MAX_TRIES} tries, so "
-                                   f"auto-renew is off. Send renew to pay with {'mobile money or ' * self.bot.country.twi}"
-                                   "another card.", sms=True)
+                                   f"auto-renew is off. Send renew to pay with {other}another card.", sms=True)
         elif self.is_on(user):
             self.bot.notify(phone, f"Your card payment for {PRODUCT_NAME} didn't go through. I'll try again tomorrow, "
                                    "or send renew to pay another way.", sms=True)

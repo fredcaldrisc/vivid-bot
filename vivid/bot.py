@@ -173,6 +173,7 @@ class VividBot:
         template_name: str = "vivid_reminder",
         template_lang: str = "en",
         plans: dict | None = None,
+        naira_plans: dict | None = None,
         sms_schedule_minutes: tuple = (5, 15, 30, 60, 90),
         nudge_first_minutes: int = 10,
         nudge_interval_minutes: int = 5,
@@ -203,6 +204,7 @@ class VividBot:
         self.template_name = template_name
         self.template_lang = template_lang
         self.plans = plans or build_plans(3000, 7000, 30, 30)
+        self.naira_plans = naira_plans      # None: Nigerians pay the cedi price by card
         self.sms_schedule = [timedelta(minutes=m) for m in sms_schedule_minutes] or [timedelta(minutes=5)]
         self.nudge_first = timedelta(minutes=nudge_first_minutes)
         self.nudge_interval = timedelta(minutes=nudge_interval_minutes)
@@ -237,6 +239,31 @@ class VividBot:
     @property
     def tz(self) -> ZoneInfo:
         return self.home_tz if self.country is GHANA else ZoneInfo(self.country.tz)
+
+    @property
+    def in_naira(self) -> bool:
+        return self.country is not GHANA and self.naira_plans is not None
+
+    @property
+    def plans(self) -> dict:
+        """The plans at the price this person pays."""
+        return self.naira_plans if self.in_naira else self._plans
+
+    @plans.setter
+    def plans(self, plans: dict) -> None:
+        self._plans = plans
+
+    @property
+    def pay_ways(self) -> str:
+        return "OPay, bank or card" if self.in_naira else self.country.pay_ways
+
+    @property
+    def price_note(self) -> str:
+        return "" if self.in_naira else self.country.price_note
+
+    @property
+    def _opay_hint(self) -> str:
+        return "\nFor OPay, choose *Bank* on that page, then *OPay*." if self.in_naira else ""
 
     def _work(self, job, *args):
         """Runs a job on another thread, for the same person."""
@@ -1611,7 +1638,7 @@ class VividBot:
 
     def _plan_menu(self) -> str:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
-        note = f"\n_{self.country.price_note}_" if self.country.price_note else ""
+        note = f"\n_{self.price_note}_" if self.price_note else ""
         if not self.premium_enabled:
             sms = f"   {std.sms_text} when WhatsApp can't reach you\n" if self._sms_offered else ""
             return (
@@ -1620,14 +1647,14 @@ class VividBot:
                 f"{sms}\n"
                 f"✨ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
                 f"   {self._premium_line()}\n\n"
-                f"Reply *1* to subscribe to {std.name} ({self.country.pay_ways}).{note}"
+                f"Reply *1* to subscribe to {std.name} ({self.pay_ways}).{note}"
             )
         return (
             f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
             f"   Reminders on WhatsApp, repeated until you tap Done.{' ' + std.sms_text if self._sms_offered else ''}\n"
             f"2️⃣ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
             f"   {self._premium_line()}\n\n"
-            f"Reply *1* or *2* to get your payment link ({self.country.pay_ways}).{note}"
+            f"Reply *1* or *2* to get your payment link ({self.pay_ways}).{note}"
         )
 
     def _send_subscribe(self, phone: str, first_time: bool, trial_ended: bool = False) -> None:
@@ -1669,7 +1696,7 @@ class VividBot:
                 reference, url = self.payments.create_checkout(phone, plan)
                 self.db.add_payment(reference, phone, plan.key)
                 self.say(phone, f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days.\n"
-                                f"Pay here:\n{url}\n\nI'll message you as soon as payment is confirmed.")
+                                f"Pay here:\n{url}{self._opay_hint}\n\nI'll message you as soon as payment is confirmed.")
                 return
             except Exception:
                 log.exception("Could not create checkout")
@@ -1695,7 +1722,7 @@ class VividBot:
         if not (sms and self._sms_reaches(phone)):
             return False
         try:
-            plain = re.sub(r"[^\x20-\x7e]", "", text.replace("*", "")).strip()
+            plain = re.sub(r"[^\x20-\x7e]", "", text.replace("*", "").replace("₦", "NGN ")).strip()
             return bool(self.sms.send(phone, plain))
         except Exception:
             log.exception("Could not send an account message by SMS")
@@ -2050,7 +2077,7 @@ class VividBot:
             return
         self.db.add_payment(reference, phone, plan.key, gift_to=recipient)
         self.say(phone, f"🎁 *Gift: {PRODUCT_NAME} {plan.name}* for 0{recipient[3:]}\n{plan.price_text} for "
-                        f"{plan.days} days.\nPay here:\n{url}")
+                        f"{plan.days} days.\nPay here:\n{url}{self._opay_hint}")
 
     def _deliver_gift(self, buyer: str, recipient: str, plan_key: str) -> None:
         from .site import whatsapp_link
