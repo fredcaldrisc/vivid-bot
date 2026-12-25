@@ -1722,7 +1722,7 @@ def test_group_falls_back_to_private_list_when_meta_refuses(env):
 def test_website_covers_current_features_and_legal_pages(env):
     from vivid import site
     client, _, _ = env
-    home = client.get("/").get_data(as_text=True)
+    home = client.get("/personal").get_data(as_text=True)
     shown = [n for _, names in site.FEATURE_GROUPS for n in names]
     assert sorted(shown) == sorted(t.split(" ", 1)[1] for t, _ in site.FEATURES + [site.SMS_FEATURE])
     assert all(name in home for name in shown) and "Study notes" in home
@@ -2394,3 +2394,207 @@ def test_website_and_kuu_mention_opay_only_when_it_works(monkeypatch):
             assert all(("OPay" in t) is shown for t in texts)
             assert all(("₦3,500" in t) is shown for t in texts[1:])
         assert ("₦" in pages.terms_page(naira=s.naira_plans is not None)) is shown
+
+
+AMA = "233201112222"
+
+
+def as_ama(msg):
+    return {**msg, "from": AMA}
+
+
+def business(env):
+    """PHONE pays for Business and Ama has joined the team."""
+    client, bot, wa = env
+    bot.extend_subscription(PHONE, plan="business")
+    webhook(client, text_msg("add staff Ama 0201112222"))
+    code = bot.db.team_invites(PHONE)[0]["code"]
+    webhook(client, as_ama(text_msg(f"OK VIVID {code}")))
+    return client, bot, wa
+
+
+def test_business_is_offered_and_bought(env, monkeypatch):
+    client, bot, wa = env
+    orders = []
+    monkeypatch.setattr(bot.payments, "create_checkout",
+                        lambda phone, plan, **k: orders.append(plan) or ("biz-1", "https://pay.example/biz"))
+    bot.trial_days = 0
+    webhook(client, text_msg("hi"))
+    menu = wa.last_text()
+    assert "VIVID Personal" in menu and "VIVID Business*: GHS 150 for 30 days, up to 10 people" in menu
+    webhook(client, text_msg("business"))                        # works before subscribing
+    assert "Customer callbacks" in wa.last_text() and wa.sent[-1][3] == [("buy:business", "🏢 Get Business")]
+    webhook(client, tap("buy:business"))
+    webhook(client, tap("pay:business:once"))
+    assert orders[-1].price_pesewas == 15000 and "*VIVID Business*: GHS 150" in wa.last_text()
+    assert bot.confirm_payment("biz-1")
+    assert "VIVID Business* is active" in wa.last_text() and "add staff" in wa.last_text()
+    webhook(client, text_msg("status"))
+    assert "Your *Business* subscription" in wa.last_text() and "Team: 1 of 10" in wa.last_text()
+    webhook(client, tap("pay:standard:once"))                    # Personal would cut off the team
+    assert "switch to VIVID Personal when it ends" in wa.last_text() and len(orders) == 1
+
+
+def test_staff_join_free_and_lose_access_when_the_plan_ends(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE, plan="business")
+    webhook(client, text_msg("add staff Ama 0201112222"))
+    note, invitation = wa.sent[-2], wa.sent[-1]
+    assert "Forward" in note[2] and "OK%20VIVID%20" in invitation[2] and "can't see your own" in invitation[2]
+    assert all(m[1] == PHONE for m in wa.sent)                   # nobody new is messaged first
+    code = bot.db.team_invites(PHONE)[0]["code"]
+    webhook(client, {**text_msg(f"OK VIVID {code}"), "from": "233209999999"})
+    assert "isn't for this number" in wa.last_text() and bot.db.team_of("233209999999") is None
+    webhook(client, as_ama(text_msg(f"ok vivid {code}")))
+    assert any(m[1] == AMA and "You're in" in m[2] for m in wa.sent)
+    assert wa.sent[-1][1] == PHONE and "*Ama* joined" in wa.last_text()
+    ama = bot.db.get_user(AMA)
+    assert bot.is_subscribed(ama) and bot.plan_of(ama) == "business" and not bot.on_trial(ama)
+    webhook(client, as_ama(text_msg("renew")))
+    assert "nothing for you to pay" in wa.last_text()
+    webhook(client, as_ama(text_msg("add staff Kofi 0243334444")))
+    assert "Only" in wa.last_text() and len(bot.db.team_members(PHONE)) == 1
+    webhook(client, as_ama(text_msg("Remind me to call mom at 6:30pm")))
+    assert "Vivid description" in wa.last_text()
+
+    bot.db._exec("UPDATE users SET subscribed_until = ? WHERE phone = ?", (iso(utcnow() - timedelta(minutes=1)), PHONE))
+    bot.trial_days = 0
+    assert not bot.is_subscribed(bot.db.get_user(AMA))
+    webhook(client, as_ama(text_msg("hello")))
+    assert "Business plan has ended" in wa.last_text()
+
+
+def test_team_size_names_and_removal(env):
+    client, bot, wa = business(env)
+    for i in range(8):
+        webhook(client, text_msg(f"add staff Worker{i} 02455500{i:02d}"))
+    assert len(bot.db.team_invites(PHONE)) == 8                   # 1 owner + Ama + 8 = 10
+    webhook(client, text_msg("add staff Extra 0245559999"))
+    assert "team is full" in wa.last_text() and len(bot.db.team_invites(PHONE)) == 8
+    webhook(client, text_msg("add staff Worker0 0245550000"))     # asked again: the same place, not a new one
+    assert len(bot.db.team_invites(PHONE)) == 8
+    webhook(client, text_msg("remove staff worker1"))
+    webhook(client, text_msg("add staff ama 0245558888"))
+    assert "already use the name" in wa.last_text()
+    webhook(client, text_msg("remind Ama to open the shop, remind at 6pm"))
+    assert [r["phone"] for r in bot.db.pending_reminders(AMA)] == [AMA]
+    webhook(client, text_msg("team"))
+    assert "• *Ama*" in wa.last_text() and "*Worker0* (hasn't joined yet)" in wa.last_text()
+    webhook(client, text_msg("remove staff Ama"))
+    assert bot.db.pending_reminders(AMA) == [] and not bot.db.circle_member(PHONE, "Ama")
+    assert wa.sent[-1][1] == AMA and not bot.team.boss_of(AMA)
+    webhook(client, text_msg("add staff Ama 0201112222"))         # and back again with a new invitation
+    code = next(i["code"] for i in bot.db.team_invites(PHONE) if i["label"] == "Ama")
+    webhook(client, as_ama(text_msg(f"OK VIVID {code}")))
+    webhook(client, as_ama(text_msg("leave team")))
+    assert bot.db.team_of(AMA) is None and "*Ama* left" in wa.last_text()
+
+
+def test_staff_tasks_reach_everyone_and_the_owner_sees_only_those(env):
+    client, bot, wa = business(env)
+    bot.db.add_reminder(phone=AMA, task="private hospital visit", vivid_kind="text", vivid_text=None,
+                        reminder_text="x", due_at=iso(utcnow() + timedelta(days=1)))
+    webhook(client, text_msg("remind staff to close the till, remind at 6pm"))
+    assert "*Your team*: 1 person" in wa.last_text()
+    task = next(r for r in bot.db.pending_reminders(AMA) if r["from_phone"] == PHONE)
+    assert bot.db.pending_reminders(PHONE) == []
+    webhook(client, text_msg("tasks"))
+    assert "👤 *Ama*" in wa.last_text() and "🔜" in wa.last_text() and "hospital" not in wa.last_text()
+    bot.db._exec("UPDATE reminders SET due_at = ? WHERE id = ?", (iso(utcnow() - timedelta(seconds=1)), task["id"]))
+    bot.fire_due()
+    webhook(client, as_ama(tap(f"done:{task['id']}")))
+    assert wa.sent[-1][1] == PHONE and "*Ama* did it" in wa.last_text()
+    webhook(client, text_msg("team tasks"))
+    assert "✅" in wa.last_text().split("Ama")[1].split("\n")[1]
+    webhook(client, as_ama(text_msg("stop others")))              # her choice is respected
+    webhook(client, text_msg("remind staff to close the till, remind at 6pm"))
+    assert "Nobody is in your team" in wa.last_text()
+
+
+def test_business_tools_and_their_lists(env):
+    from vivid.presets import BUSINESS_PRESETS
+    client, bot, wa = business(env)
+    assert len(BUSINESS_PRESETS) <= 10 and all(len(p.title) <= 24 and len(p.description) <= 72 for p in BUSINESS_PRESETS)
+    lists = []
+    wa.send_list = lambda to, text, button, rows: lists.append((to, [r[0] for r in rows]))
+    webhook(client, text_msg("business"))
+    webhook(client, as_ama(text_msg("business")))                 # staff have the tools too
+    assert [to for to, _ in lists] == [PHONE, AMA] and "gh:biz_payment" in lists[0][1]
+    due = (bot.now_local() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+    bot.ai.understand = lambda text, now, voice=False: Understanding(
+        intent="reminder", title="x", task="", who="Mr Mensah", due_local=due, language="en")
+    webhook(client, tap("gh:biz_payment"))
+    webhook(client, text_msg("Mr Mensah, 450 cedis, Sunday 9am"))
+    item = bot.db.pending_reminders(PHONE)[0]
+    assert item["task"] == "collect payment from Mr Mensah" and "450 cedis" in item["reminder_text"]
+    webhook(client, text_msg("who owes me"))
+    assert f"*{item['id']}*. collect payment from Mr Mensah" in wa.last_text()
+    webhook(client, text_msg("orders"))
+    assert "Nothing open" in wa.last_text()
+    webhook(client, as_ama(text_msg("payments")))
+    assert "Nothing open" in wa.last_text()                       # each person has their own list
+    webhook(client, text_msg(f"done {item['id']}"))               # he paid before the reminder
+    assert "Done early" in wa.last_text() and bot.db.pending_reminders(PHONE) == []
+    webhook(client, text_msg("payments"))
+    assert "Nothing open" in wa.last_text()
+
+
+def test_days_are_converted_between_personal_and_business(env):
+    client, bot, wa = env
+    days = lambda: (parse_iso(bot.db.get_user(PHONE)["subscribed_until"]) - utcnow()) / timedelta(days=1)
+    for _ in range(5):
+        bot.extend_subscription(PHONE)                            # 150 Standard days, GHS 150
+    webhook(client, text_msg("business"))
+    webhook(client, tap("buy:business"))
+    assert "Business days of the same value" in wa.last_text()
+    bot.extend_subscription(PHONE, plan="business")
+    assert abs(days() - 60) < 0.01                                # 30 + 30, not 180
+    bot.extend_subscription(PHONE, plan="standard")               # e.g. a gift: the team keeps its plan
+    assert bot.db.get_user(PHONE)["plan"] == "business" and abs(days() - 66) < 0.01
+
+
+def test_moving_to_business_stops_the_old_auto_renew(env, monkeypatch):
+    client, bot, wa, ps = auto_subscriber(env, monkeypatch)
+    assert bot.renewals.is_on(bot.db.get_user(PHONE))
+    webhook(client, tap("buy:business"))
+    assert "Auto-renew* (card only): GHS 150" in wa.last_text()   # asked again: it's a different price
+    webhook(client, tap("pay:business:once"))
+    bot.confirm_payment("ref-2", {})
+    assert "Auto-renew for your old plan is off" in wa.last_text()
+    assert not bot.renewals.is_on(bot.db.get_user(PHONE)) and ps.removed == ["AUTH_1"]
+    ends_in(bot, 40)
+    bot.renewals.run()
+    assert "VIVID Business plan ends" in wa.last_text() and ps.charges == []
+
+
+def test_website_shows_two_products_and_business_can_be_hidden(env, tmp_path, monkeypatch):
+    client, bot, _ = env
+    page = lambda c, path: c.get(path).get_data(as_text=True)
+    home, pricing, biz = page(client, "/"), page(client, "/pricing"), page(client, "/business")
+    assert "VIVID Personal" in home and "VIVID Business" in home and 'href="/business"' in home
+    assert "GHS 150</p>" in pricing and "GHS 30</p>" in pricing and "up to 10 people" in pricing
+    assert "Customer callbacks" in biz and "text=VIVID%20Business" in biz and "never see a staff" in biz
+    assert "Teams on VIVID Business" in page(client, "/privacy")
+    from vivid import kuu, pages
+    s = Settings(run_scheduler=False, database_path=str(tmp_path / "x.db"))
+    assert "GHS 150 for 30 days" in kuu.facts(s.plans, False, 7)
+    off = Settings(run_scheduler=False, database_path=str(tmp_path / "x.db"), business_enabled=False)
+    hidden = create_app(off, bot=bot, run_async=False).test_client()
+    try:
+        assert hidden.get("/business").status_code == 404
+        for path in ("/", "/personal", "/pricing", "/how-it-works"):
+            assert "Business" not in page(hidden, path)
+        assert "Business" not in kuu.facts(off.plans, False, 7)
+        bot.plans = off.plans
+        bot.extend_subscription(PHONE)
+        with bot._as(PHONE):
+            assert "Business" not in bot._plan_menu() and not bot.team.handle(PHONE, bot.db.get_user(PHONE), "team", "team")
+    finally:
+        pages.show_business = True
+
+
+def test_deleting_data_removes_the_team(env):
+    client, bot, wa = business(env)
+    webhook(client, text_msg("delete my data"))
+    webhook(client, text_msg("DELETE ALL"))
+    assert bot.db.team_of(AMA) is None and not bot.is_subscribed(bot.db.get_user(AMA))

@@ -42,7 +42,8 @@ from .db import Database, iso, parse_iso, utcnow
 from .countries import GHANA, country_of, find_phone
 from .payments import Paystack
 from .renewals import OFF_RE, ON_RE, Renewals
-from .plans import PREMIUM, STANDARD, build_plans, parse_choice
+from .plans import BUSINESS, PREMIUM, STANDARD, build_plans, parse_choice
+from .team import BUSINESS_WORDS, Team
 
 TRIAL = "trial"  # stored as the user's plan during the free trial; gets Standard features
 from .sms import ArkeselSMS
@@ -197,6 +198,7 @@ class VividBot:
         self.asr = transcriber
         self.payments = payments
         self.renewals = Renewals(self, auto_renew)
+        self.team = Team(self)      # VIVID Business
         self.sms = sms or ArkeselSMS("")
         self.home_tz = ZoneInfo(tz)
         self.sms_countries = tuple(sms_countries)
@@ -379,13 +381,16 @@ class VividBot:
 
         if not self.is_subscribed(user):
             choice = parse_choice(command)
-            if choice == PREMIUM and not self.premium_enabled:
+            if command in BUSINESS_WORDS and BUSINESS in self.plans:
+                self.team.describe(phone)
+            elif choice == PREMIUM and not self.premium_enabled:
                 self._describe_premium(phone, subscribed=False)
             elif choice:
                 self._send_checkout(phone, choice)
             else:
                 self._send_subscribe(phone, first_time=user["subscribed_until"] is None,
-                                     trial_ended=user.get("plan") == TRIAL)
+                                     trial_ended=user.get("plan") == TRIAL,
+                                     team_ended=self.db.team_of(phone) is not None)
             return
 
         # Transcriber mode: every recording is transcribed until they say stop (or send something else).
@@ -434,6 +439,9 @@ class VividBot:
             self._download_transcript(phone, int(match.group(2)), fmt)
             return
 
+        if self.team.handle(phone, user, text, command):
+            return
+
         if self.on_trial(user):
             choice = parse_choice(command)
             if choice == STANDARD or (choice == PREMIUM and self.premium_enabled):
@@ -444,6 +452,11 @@ class VividBot:
             if phone in self.owner_numbers:
                 self.say(phone, f"✅ You have owner access to {PRODUCT_NAME} (all Premium features): no subscription needed.")
                 return
+            if not self._own_active(user) or user.get("plan") == TRIAL:
+                if boss := self.team.boss_of(phone):
+                    self.say(phone, f"✅ You're on *{self._first_name(boss, 'your employer')}*'s {self.plans[BUSINESS].title} "
+                                    "plan. There's nothing for you to pay. Send *leave team* to leave it.")
+                    return
             plan = self.plans[self.plan_of(user)]
             until = parse_iso(user["subscribed_until"]).astimezone(self.tz)
             if self.on_trial(user):
@@ -461,6 +474,10 @@ class VividBot:
                 extra = ("unlimited SMS backup when WhatsApp can't reach you" if self._sms_offered
                          else "the transcriber (recordings to text)")
                 upsell += (f"\n\nWant {longer}{extra}? Reply *premium* to upgrade ({premium.price_text} for {premium.days} days).")
+            if plan.key == BUSINESS:
+                upsell = f"\n\n{self.team.seats_line(phone)}{upsell}"
+            elif BUSINESS in self.plans:
+                upsell += "\n\n🏢 Run a business? Send *business*."
             self.say(phone, f"✅ Your *{plan.name}* subscription is active until {fmt_time(until)}.{upsell}")
             return
         if command in UPGRADE_WORDS:
@@ -568,6 +585,10 @@ class VividBot:
             ok = self.db.cancel_reminder(phone, int(match.group(1)))
             self.say(phone, "🗑️ Reminder cancelled." if ok else "I couldn't find that upcoming reminder. Reply *list* to see them.")
             return
+        if (match := DONE_RE.match(command)) and (early := self.db.finish_early(phone, int(match.group(1)))):
+            self._book_next(early)
+            self.say(phone, f"✅ Done early: *{early['task']}*. I won't remind you about it.")
+            return
         if match := DONE_RE.match(command):
             self._mark_done(phone, int(match.group(1)))
             return
@@ -646,6 +667,9 @@ class VividBot:
             plan_key, _, how = raw_id.partition(":")
             if plan_key in self.plans and (plan_key != PREMIUM or self.premium_enabled):
                 self._pay_link(phone, plan_key, auto=how == "auto")
+            return
+        if action == "buy" and raw_id == BUSINESS and BUSINESS in self.plans:
+            self._send_checkout(phone, BUSINESS)
             return
         if action == "renew":  # a button under a renewal message sent as a template
             self.say(phone, self.renewals.summary(self.db.get_user(phone) or {}))
@@ -1016,7 +1040,7 @@ class VividBot:
     def _describe_transcriber(self, phone: str) -> None:
         pre = self.plans[PREMIUM]
         tail = (f"Reply *premium* to upgrade ({pre.price_text} for {pre.days} days)." if self.premium_enabled
-                else f"*{PRODUCT_NAME} {pre.name}*: {pre.price_text} for {pre.days} days.")
+                else f"*{pre.title}*: {pre.price_text} for {pre.days} days.")
         self.say(phone, "🎙️ *Transcriber* is part of *Premium*.\n\n"
                         "Send or forward voice notes and recordings, short or long (lectures, meetings, "
                         "interviews)" + (", in *English* or *Twi*. I turn them into text, translate Twi into English, "
@@ -1249,6 +1273,11 @@ class VividBot:
         if result.repeat != "none":
             draft["repeat"] = result.repeat
         if draft.get("preset"):
+            if due <= utcnow() + timedelta(seconds=30):
+                self.db.set_state(phone, "awaiting_time", draft)
+                self.say(phone, "⏳ That time has passed. Send a future time.")
+                return
+            draft["details"] = heard[0] if msg["type"] == "audio" else msg["text"]["body"]
             self._save_preset(phone, draft, due)
             return
         self._ask_for_vivid(phone, draft, due)
@@ -1339,8 +1368,10 @@ class VividBot:
         """A quick reminder from the ready-made list: no vivid description needed."""
         p = PRESETS_BY_KEY[draft["preset"]]
         who = draft.get("who") or ""
-        task = p.task.replace("{who}", who or "them").strip()
-        message = p.message
+        task = p.task.replace("{who}", who or p.someone).strip()
+        message = p.message.replace("{who}", who or p.someone)
+        if p.someone != "them" and len((draft.get("details") or "").split()) > 3:
+            message += f"\n📝 {draft['details'].strip()[:500]}"      # what's owed, which order, where to...
         if p.wish:
             try:
                 wish = self.ai.wish(p.wish if self.country is GHANA else f"{p.wish} (in Nigeria)", who)
@@ -1350,7 +1381,8 @@ class VividBot:
             message = f"Today is {whose} {p.wish}! Here's a message you can send: {wish}"
         repeat = draft.get("repeat") or p.repeat
         reminder_id = self.db.add_reminder(phone=phone, task=task, who=who or None, vivid_kind="text",
-                                           vivid_text=None, reminder_text=message, due_at=iso(due), repeat=repeat)
+                                           vivid_text=None, reminder_text=message, due_at=iso(due), repeat=repeat,
+                                           topic=p.topic or None)
         self._confirm_set(phone, reminder_id, task, due, repeat)
 
     def _calendar_media(self, when: datetime, task: str, label: str = "") -> str | None:
@@ -1431,7 +1463,7 @@ class VividBot:
         if nxt is None:
             return
         keep = ("phone", "task", "who", "casual_text", "vivid_kind", "vivid_text", "reminder_text", "audio_path",
-                "audio_mime", "repeat", "from_phone", "group_id", "share_group")
+                "audio_mime", "repeat", "from_phone", "group_id", "share_group", "topic")
         self.db.add_reminder(**{k: r.get(k) for k in keep}, due_at=iso(nxt))
 
     def _deliver(self, r: dict, again: bool = False) -> str | None:
@@ -1540,25 +1572,49 @@ class VividBot:
     def plan_of(self, user: dict) -> str:
         if user.get("phone") in self.owner_numbers:
             return PREMIUM
-        return user.get("plan") if user.get("plan") in self.plans else STANDARD
+        if user.get("plan") in self.plans and (self._own_active(user) or not self.team.boss_of(user.get("phone"))):
+            return user["plan"]
+        return BUSINESS if self.team.boss_of(user.get("phone")) else STANDARD
+
+    @staticmethod
+    def _own_active(user: dict) -> bool:
+        """Their own subscription or trial is running (not one they share)."""
+        until = parse_iso(user.get("subscribed_until"))
+        return until is not None and until > utcnow()
 
     def is_subscribed(self, user: dict) -> bool:
         if user.get("phone") in self.owner_numbers:
             return True
-        until = parse_iso(user.get("subscribed_until"))
-        return until is not None and until > utcnow()
+        return self._own_active(user) or self.team.boss_of(user.get("phone")) is not None
+
+    def _days_left_note(self, user: dict, plan) -> str:
+        """Moving to Business: what happens to the Personal days they've already paid for."""
+        old = self.plans.get(user.get("plan") or "")
+        if plan.key != BUSINESS or not old or old.key == BUSINESS or not self._own_active(user):
+            return ""
+        return (f"\n\nThe days left on your {old.name} plan aren't lost: they're turned into {plan.name} days of the "
+                "same value and added on top.")
 
     def extend_subscription(self, phone: str, days: int | None = None, plan: str = STANDARD) -> datetime:
         plan = plan if plan in self.plans else STANDARD
         user = self.db.get_or_create_user(phone)
-        current = parse_iso(user.get("subscribed_until"))
-        start = current if current and current > utcnow() else utcnow()
-        until = start + timedelta(days=days or self.plans[plan].days)
+        now = utcnow()
+        left = max(timedelta(0), (parse_iso(user.get("subscribed_until")) or now) - now)
+        added = timedelta(days=days or self.plans[plan].days)
+        old = self.plans.get(user.get("plan") or "")
+        # Personal and Business days are worth different money, so they're converted by price, never just added up.
+        if left and old and old.key != BUSINESS and plan == BUSINESS:
+            left *= old.per_day / self.plans[BUSINESS].per_day
+        elif left and old and old.key == BUSINESS and plan != BUSINESS:     # e.g. a gift: the team keeps its plan
+            added *= self.plans[plan].per_day / old.per_day
+            plan = BUSINESS
+        until = now + left + added
         self.db.set_subscribed_until(phone, until, plan)
         return until
 
     def on_trial(self, user: dict) -> bool:
-        return user.get("plan") == TRIAL and user.get("phone") not in self.owner_numbers
+        return (user.get("plan") == TRIAL and user.get("phone") not in self.owner_numbers
+                and not self.team.boss_of(user.get("phone")))
 
     def _start_trial(self, phone: str, user: dict) -> bool:
         """Gives a brand-new number its free trial (once per number, ever) and welcomes them."""
@@ -1633,7 +1689,7 @@ class VividBot:
         std, pre = self.plans[STANDARD], self.plans[PREMIUM]
         tail = (f"You're on *{std.name}*." if subscribed
                 else f"Reply *1* to subscribe to *{std.name}* ({std.price_text} for {std.days} days).")
-        self.say(phone, f"✨ *{PRODUCT_NAME} {pre.name}*: {pre.price_text} for {pre.days} days\n"
+        self.say(phone, f"✨ *{pre.title}*: {pre.price_text} for {pre.days} days\n"
                         f"{self._premium_line()}.\n\n{tail}")
 
     def _plan_menu(self) -> str:
@@ -1642,23 +1698,29 @@ class VividBot:
         if not self.premium_enabled:
             sms = f"   {std.sms_text} when WhatsApp can't reach you\n" if self._sms_offered else ""
             return (
+                f"👤 *{BOT_NAME} Personal*\n"
                 f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
                 f"   Reminders on WhatsApp (text or voice, {self.country.languages}), repeated until you tap Done\n"
                 f"{sms}\n"
                 f"✨ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
-                f"   {self._premium_line()}\n\n"
-                f"Reply *1* to subscribe to {std.name} ({self.pay_ways}).{note}"
+                f"   {self._premium_line()}\n\n{self.team.menu_line()}"
+                f"Reply *1* to subscribe to {std.name}{self.team.menu_reply()} ({self.pay_ways}).{note}"
             )
         return (
+            f"👤 *{BOT_NAME} Personal*\n"
             f"1️⃣ *{std.name}*: {std.price_text} for {std.days} days\n"
             f"   Reminders on WhatsApp, repeated until you tap Done.{' ' + std.sms_text if self._sms_offered else ''}\n"
             f"2️⃣ *{pre.name}*: {pre.price_text} for {pre.days} days\n"
-            f"   {self._premium_line()}\n\n"
-            f"Reply *1* or *2* to get your payment link ({self.pay_ways}).{note}"
+            f"   {self._premium_line()}\n\n{self.team.menu_line()}"
+            f"Reply *1* or *2* to get your payment link{self.team.menu_reply()} ({self.pay_ways}).{note}"
         )
 
-    def _send_subscribe(self, phone: str, first_time: bool, trial_ended: bool = False) -> None:
-        if first_time:
+    def _send_subscribe(self, phone: str, first_time: bool, trial_ended: bool = False,
+                        team_ended: bool = False) -> None:
+        if team_ended:
+            intro = (f"Your team's {BOT_NAME} Business plan has ended. Ask whoever runs it to renew, "
+                     "or get your own plan.")
+        elif first_time:
             intro = (f"👋 Welcome to *{BOT_NAME}*! I remind you of your plans at exactly the right time, "
                      f"in {self.country.languages}, by text or voice note.")
         elif trial_ended:
@@ -1671,18 +1733,34 @@ class VividBot:
 
     def _own_plan(self, user: dict) -> str:
         """The plan someone would renew: theirs, if it's on sale."""
+        if user.get("plan") == BUSINESS and BUSINESS in self.plans:
+            return BUSINESS
         return PREMIUM if self.premium_enabled and user.get("plan") == PREMIUM else STANDARD
+
+    def _keeps_business(self, phone: str, user: dict, plan_key: str) -> bool:
+        """Buying Personal while Business is running would cut off the team, so they switch when it ends."""
+        if plan_key == BUSINESS or user.get("plan") != BUSINESS or not self._own_active(user):
+            return False
+        until = self.local_time(parse_iso(user["subscribed_until"]))
+        self.say(phone, f"🏢 Your {BOT_NAME} Business plan is active until {until}. You can switch to {BOT_NAME} "
+                        "Personal when it ends.")
+        return True
 
     def _send_checkout(self, phone: str, plan_key: str) -> None:
         """Someone picked a plan: let them choose auto-renew or paying once."""
         user = self.db.get_user(phone) or {}
-        if self.renewals.enabled and self.payments.enabled and not self.renewals.is_on(user):
-            self.renewals.offer(phone, self.plans[plan_key])
+        if self._keeps_business(phone, user, plan_key):
+            return
+        same_plan_renews = self.renewals.is_on(user) and user.get("renew_plan") == plan_key
+        if self.renewals.enabled and self.payments.enabled and not same_plan_renews:
+            self.renewals.offer(phone, self.plans[plan_key], self._days_left_note(user, self.plans[plan_key]))
         else:
             self._pay_link(phone, plan_key)
 
     def _pay_link(self, phone: str, plan_key: str, auto: bool = False) -> None:
         plan = self.plans[plan_key]
+        if self._keeps_business(phone, self.db.get_user(phone) or {}, plan_key):
+            return
         auto = auto and self.renewals.enabled
         if not self.payments.enabled:
             log.error("Checkout requested but PAYSTACK_SECRET_KEY is not set on the server")
@@ -1695,12 +1773,12 @@ class VividBot:
                     return
                 reference, url = self.payments.create_checkout(phone, plan)
                 self.db.add_payment(reference, phone, plan.key)
-                self.say(phone, f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days.\n"
+                self.say(phone, f"💳 *{plan.title}*: {plan.price_text} for {plan.days} days.\n"
                                 f"Pay here:\n{url}{self._opay_hint}\n\nI'll message you as soon as payment is confirmed.")
                 return
             except Exception:
                 log.exception("Could not create checkout")
-        self.say(phone, f"*{PRODUCT_NAME} {plan.name}* ({plan.price_text} for {plan.days} days): payment is "
+        self.say(phone, f"*{plan.title}* ({plan.price_text} for {plan.days} days): payment is "
                         "temporarily unavailable. Please try again later. 🙏")
 
     def local_time(self, when: datetime) -> str:
@@ -1749,7 +1827,7 @@ class VividBot:
         if payment.get("auto") == "renew":
             user = self.db.get_user(phone) or {}
             card = f" from your {user['renew_card']}" if user.get("renew_card") else ""
-            self.notify(phone, f"🔁 Renewed! {PRODUCT_NAME} {plan.name} is active until {self.local_time(until)}. "
+            self.notify(phone, f"🔁 Renewed! {plan.title} is active until {self.local_time(until)}. "
                                f"{plan.price_text} was taken{card}. To stop, send auto-renew off.", sms=True)
             return True
         renewal = ""
@@ -1758,11 +1836,17 @@ class VividBot:
             renewal = "\n\n" + (self.renewals.summary(self.db.get_user(phone) or {}) if saved else
                               "🔁 This card can't be charged automatically, so auto-renew is off. "
                               "I'll remind you before your plan ends.")
+        after = self.db.get_user(phone) or {}
+        if self.renewals.is_on(after) and after.get("renew_plan") != plan_key:
+            self.renewals.forget(phone)     # it was for their old plan: never charge for that one now
+            renewal += "\n\n🔁 Auto-renew for your old plan is off, and nothing more will be taken for it."
+        next_step = (self.team.first_steps() if plan.key == BUSINESS
+                     else "Try it now: *Remind me to call mom at 6:30pm*")
         try:
             self.wa.send_text(
                 phone,
-                f"🎉 Payment received! *{PRODUCT_NAME} {plan.name}* is active until "
-                f"{fmt_time(until.astimezone(self.tz))}.{renewal}\n\nTry it now: *Remind me to call mom at 6:30pm*",
+                f"🎉 Payment received! *{plan.title}* is active until "
+                f"{fmt_time(until.astimezone(self.tz))}.{renewal}\n\n{next_step}",
             )
         except Exception:
             log.exception("Could not send payment confirmation")
@@ -1797,7 +1881,11 @@ class VividBot:
             group = self.db.group_invite(phone, label)
             own_group = None if group else label
         known = None if group or own_group else self.db.circle_member(phone, label, number or "")
-        if not (group or own_group or known or number):
+        staff = None if group or own_group or known or number else self.team.everyone(phone, user, label)
+        if staff == []:
+            self.say(phone, f"👥 Nobody is in your team yet. Send e.g. *add staff {self.country.example}*.")
+            return True
+        if not (staff or group or own_group or known or number):
             if len(label.split()) > 3:
                 return False      # e.g. "remind the whole office about..." without a number: treat normally
             self.say(phone, f"📱 What's *{label}*'s WhatsApp number? Send it like this:\n"
@@ -1841,6 +1929,12 @@ class VividBot:
                    else "I'll post it in the group.")
             self.wa.send_buttons(phone, f"✅ *{name}* group\n📝 {task}\n🕐 {when}{again}\n\n{how}",
                                  [(f"cancel:{rid}", "🗑️ Cancel")])
+            return True
+        if staff:
+            for member in staff:
+                add(member)
+            self.say(phone, f"✅ *Your team*: {len(staff)} {'person' if len(staff) == 1 else 'people'}\n📝 {task}\n"
+                            f"🕐 {when}{again}\n\nSend *tasks* to see who has done it.")
             return True
         if group:
             members = self.db.group_members(phone, group["label"])
@@ -1977,6 +2071,9 @@ class VividBot:
         if invite["owner"] == phone:
             self.say(phone, "That's your own link. Forward it to the other person. 🙂")
             return
+        if invite["kind"] == "team":
+            self.team.accept(phone, invite, owner)
+            return
         if invite["kind"] == "group":
             self.db.add_to_circle(invite["owner"], phone, self._first_name(user, phone), invite["label"])
             self.say(phone, f"✅ You joined *{invite['label']}* ({sender}). Their reminders will come here.\n"
@@ -2076,7 +2173,7 @@ class VividBot:
             self.say(phone, "🎁 Gifts are unavailable right now. Please try again later. 🙏")
             return
         self.db.add_payment(reference, phone, plan.key, gift_to=recipient)
-        self.say(phone, f"🎁 *Gift: {PRODUCT_NAME} {plan.name}* for 0{recipient[3:]}\n{plan.price_text} for "
+        self.say(phone, f"🎁 *Gift: {plan.title}* for 0{recipient[3:]}\n{plan.price_text} for "
                         f"{plan.days} days.\nPay here:\n{url}{self._opay_hint}")
 
     def _deliver_gift(self, buyer: str, recipient: str, plan_key: str) -> None:
@@ -2085,7 +2182,7 @@ class VividBot:
         buyer_name = self._first_name(self.db.get_user(buyer), "A friend")
         plan = self.plans.get(plan_key, self.plans[STANDARD])
         with self._as(recipient):
-            note = f"{buyer_name} gifted you *{PRODUCT_NAME} {plan.name}*, active until {self.local_time(until)}"
+            note = f"{buyer_name} gifted you *{plan.title}*, active until {self.local_time(until)}"
             languages = self.country.languages
         target = self.db.get_user(recipient) or {}
         last = parse_iso(target.get("last_inbound_at"))
@@ -2341,6 +2438,7 @@ class VividBot:
             + "hospital reviews, birthdays and more.\n"
             + f"👥 *Others:* _remind {self.country.example} to pay rent Friday 6pm_.\n"
             + "📢 *Your WhatsApp groups:* _remind Choir group to rehearse Saturday 4pm_, then post it with one tap.\n"
+            + self.team.help_line(phone)
             + "🌅 *morning brief*: your day at 6am with a Bible verse or motivation.\n"
             + "🎁 *invite* friends for free days · *gift " + self.country.example.split()[1] + "* to buy VIVID for someone.\n"
             + ("🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "

@@ -73,6 +73,12 @@ class Settings:
     premium_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_PRICE_PESEWAS", "7000")))
     standard_days: int = field(default_factory=lambda: int(os.environ.get("STANDARD_DAYS", "30")))
     premium_days: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_DAYS", "30")))
+    # VIVID Business: one payment covers the owner and their staff (BUSINESS_PEOPLE in all).
+    business_enabled: bool = field(default_factory=lambda: _bool("BUSINESS_ENABLED", "true"))
+    business_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PRICE_PESEWAS", "15000")))
+    business_price_naira: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PRICE_NAIRA", "17500")))
+    business_days: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_DAYS", "30")))
+    business_people: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PEOPLE", "10")))
     # Launch with Standard only; set PREMIUM_ENABLED=true when Premium is ready to sell.
     premium_enabled: bool = field(default_factory=lambda: _bool("PREMIUM_ENABLED", "false"))
     # Free trial for every new number (once per number). 0 turns it off.
@@ -104,7 +110,9 @@ class Settings:
 
         return build_plans(self.standard_price_pesewas, self.premium_price_pesewas,
                            self.standard_days, self.premium_days, self.premium_sms_backups,
-                           self.standard_sms_backups)
+                           self.standard_sms_backups,
+                           business_pesewas=self.business_price_pesewas if self.business_enabled else None,
+                           business_days=self.business_days, business_people=self.business_people)
 
     @property
     def naira_plans(self):
@@ -115,7 +123,9 @@ class Settings:
             return None
         return build_plans(self.standard_price_naira * 100, self.premium_price_naira * 100,
                            self.standard_days, self.premium_days, self.premium_sms_backups,
-                           self.standard_sms_backups, currency="NGN")
+                           self.standard_sms_backups, currency="NGN",
+                           business_pesewas=self.business_price_naira * 100 if self.business_enabled else None,
+                           business_days=self.business_days, business_people=self.business_people)
 
     # Offer "auto-renew by card" when people pay (Paystack can't auto-charge mobile money).
     auto_renew: bool = field(default_factory=lambda: _bool("AUTO_RENEW", "true"))

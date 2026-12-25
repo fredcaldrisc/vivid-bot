@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS circle (      -- people who agreed to get reminders f
     created_at TEXT NOT NULL,
     PRIMARY KEY (owner, member, grp)
 );
+CREATE TABLE IF NOT EXISTS team (        -- VIVID Business: people covered by the owner's plan
+    member TEXT PRIMARY KEY,             -- one team per person
+    owner TEXT NOT NULL,
+    label TEXT NOT NULL,                 -- what the owner calls them
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -110,13 +116,14 @@ REMINDER_MIGRATIONS = {
     "from_phone": "TEXT",                        # set someone else up this reminder ("remind Kofi to...")
     "invite_code": "TEXT",                       # waiting for that person to accept this invite
     "group_id": "TEXT",                          # post it in this WhatsApp group (Groups API)
+    "topic": "TEXT",                             # business tools: callback | payment | delivery | order
     "share_group": "TEXT",                       # name of their own group: they post it with one tap
 }
 INVITE_MIGRATIONS = {"wa_state": "TEXT",         # real WhatsApp group: creating | ready | NULL (private list)
                      "request_id": "TEXT", "wa_group_id": "TEXT", "invite_link": "TEXT",
                      "window_at": "TEXT",        # last message from anyone in the group (24h window)
                      "wa_members": "INTEGER NOT NULL DEFAULT 0"}
-USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium
+USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium | business (the one who pays)
                    "theme": "TEXT",              # sticky-note theme key (vivid/themes.py)
                    "personality": "TEXT",        # None (friendly) | "auntie"
                    "report_week": "TEXT",        # ISO week of the last weekly report card sent
@@ -375,6 +382,13 @@ class Database:
         )
         return cur.rowcount == 1
 
+    def finish_early(self, phone: str, reminder_id: int) -> dict | None:
+        """A business item dealt with before it was due (they've already paid, already collected...)."""
+        cur = self._exec("UPDATE reminders SET status = 'sent', fired_at = ?, outcome = 'done', outcome_at = ?"
+                         " WHERE id = ? AND phone = ? AND status = 'pending' AND topic IS NOT NULL",
+                         (iso(utcnow()), iso(utcnow()), reminder_id, phone))
+        return self.get_reminder(reminder_id) if cur.rowcount == 1 else None
+
     def snooze_reminder(self, phone: str, reminder_id: int, due: datetime) -> bool:
         """Puts a reminder that already went off back in the queue for a new time."""
         cur = self._exec(
@@ -439,6 +453,7 @@ class Database:
             self._conn.execute("DELETE FROM transcripts WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM circle WHERE owner = ? OR member = ?", (phone, phone))
             self._conn.execute("DELETE FROM invites WHERE owner = ?", (phone,))
+            self._conn.execute("DELETE FROM team WHERE owner = ? OR member = ?", (phone, phone))
             self._conn.execute("UPDATE reminders SET status = 'cancelled' WHERE from_phone = ?"
                                " AND status IN ('pending', 'awaiting_ok')", (phone,))
             self._conn.execute("DELETE FROM users WHERE phone = ?", (phone,))
@@ -524,7 +539,7 @@ class Database:
 
     def users_to_renew(self, ends_before: datetime, ended_after: datetime) -> list[dict]:
         """Subscribers whose plan ends soon (or just ended), and anyone with a charge still unsettled."""
-        rows = self._exec("SELECT * FROM users WHERE renew_ref IS NOT NULL OR (plan IN ('standard', 'premium')"
+        rows = self._exec("SELECT * FROM users WHERE renew_ref IS NOT NULL OR (plan IN ('standard', 'premium', 'business')"
                           " AND subscribed_until < ? AND subscribed_until > ?)", (iso(ends_before), iso(ended_after)))
         return [dict(r) for r in rows.fetchall()]
 
@@ -610,6 +625,45 @@ class Database:
         self._exec("UPDATE reminders SET status = 'cancelled' WHERE phone = ? AND from_phone IS NOT NULL"
                    " AND status IN ('pending', 'awaiting_ok')", (member,))
         return cur.rowcount
+
+    # ---- VIVID Business teams ----
+    def team_of(self, member: str) -> dict | None:
+        row = self._exec("SELECT * FROM team WHERE member = ?", (member,)).fetchone()
+        return dict(row) if row else None
+
+    def team_members(self, owner: str) -> list[dict]:
+        rows = self._exec("SELECT * FROM team WHERE owner = ? ORDER BY lower(label)", (owner,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def team_invites(self, owner: str) -> list[dict]:
+        """Staff who were added but haven't accepted yet."""
+        rows = self._exec("SELECT * FROM invites WHERE owner = ? AND kind = 'team' AND used_by IS NULL"
+                          " ORDER BY lower(label)", (owner,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def join_team(self, owner: str, member: str, label: str) -> None:
+        self._exec("INSERT OR REPLACE INTO team (member, owner, label, created_at) VALUES (?, ?, ?, ?)",
+                   (member, owner, label, iso(utcnow())))
+        self.add_to_circle(owner, member, label)
+
+    def leave_team(self, owner: str, member: str) -> None:
+        """Out of the team (or no longer invited): the owner's reminders for them stop too."""
+        self._exec("DELETE FROM team WHERE owner = ? AND member = ?", (owner, member))
+        self._exec("DELETE FROM invites WHERE owner = ? AND member = ? AND kind = 'team'", (owner, member))
+        self._exec("DELETE FROM circle WHERE owner = ? AND member = ? AND grp = ''", (owner, member))
+        self._exec("UPDATE reminders SET status = 'cancelled' WHERE phone = ? AND from_phone = ?"
+                   " AND status IN ('pending', 'awaiting_ok')", (member, owner))
+
+    def tasks_set(self, owner: str, since: datetime) -> list[dict]:
+        """Reminders this person set for others: still to come, or gone off since then."""
+        rows = self._exec("SELECT * FROM reminders WHERE from_phone = ? AND phone != ? AND status != 'cancelled'"
+                          " AND (fired_at IS NULL OR fired_at >= ?) ORDER BY due_at", (owner, owner, iso(since)))
+        return [dict(r) for r in rows.fetchall()]
+
+    def open_by_topic(self, phone: str, topic: str) -> list[dict]:
+        rows = self._exec("SELECT * FROM reminders WHERE phone = ? AND topic = ? AND status != 'cancelled'"
+                          " AND COALESCE(outcome, '') != 'done' ORDER BY due_at", (phone, topic))
+        return [dict(r) for r in rows.fetchall()]
 
     def accept_invite_reminders(self, code: str, phone: str) -> list[dict]:
         """Reminders that were waiting for this invite: now they're the accepter's, and switched on."""

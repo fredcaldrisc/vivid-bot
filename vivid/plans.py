@@ -1,9 +1,14 @@
-"""Vivid Reminders subscription plans.
+"""Vivid Reminders sells two products.
+
+VIVID Personal, for one person, comes as Standard or Premium.
+VIVID Business is one price for a small team: the owner pays and adds staff (vivid/team.py).
 
 Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 30 days), with
           up to 5 SMS backups per reminder when WhatsApp can't reach your phone.
 Premium:  everything in Standard for longer (default GHS 70 for 30 days), unlimited SMS backup
           and the transcriber.
+Business: everything in Standard for up to 10 people (default GHS 150 for 30 days), plus customer
+          callbacks, payments owed, deliveries, orders and staff tasks.
 
 Prices are in pesewas (3000 = GHS 30) and come from settings, so they can be
 changed on Render without touching code.
@@ -11,8 +16,11 @@ changed on Render without touching code.
 
 from dataclasses import dataclass
 
+from . import BOT_NAME
+
 STANDARD = "standard"
 PREMIUM = "premium"
+BUSINESS = "business"
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,16 @@ class Plan:
     days: int
     sms_backups: int | None  # SMS sent per reminder when WhatsApp can't reach the phone (None = no limit)
     currency: str = "GHS"    # "NGN": price_pesewas is in kobo
+    people: int = 1          # how many people one payment covers, the payer included
+
+    @property
+    def title(self) -> str:
+        """The full product name, e.g. "VIVID Personal Standard" or "VIVID Business"."""
+        return f"{BOT_NAME} Business" if self.key == BUSINESS else f"{BOT_NAME} Personal {self.name}"
+
+    @property
+    def per_day(self) -> float:
+        return self.price_pesewas / self.days
 
     @property
     def sms_text(self) -> str:
@@ -40,6 +58,16 @@ class Plan:
 
     @property
     def features(self) -> list[str]:
+        if self.key == BUSINESS:
+            return [
+                f"One payment covers up to {self.people} people, you included",
+                "Everything in Personal Standard for each person, on their own WhatsApp",
+                "Customer callbacks, payments owed, deliveries and orders, each with its own list",
+                "Staff tasks: you hear when each one is done, and see what was missed",
+                "Reminders to one person, the whole team, or your WhatsApp groups",
+                "Add or remove staff at any time",
+                "Auto-renew by card if you want it, or pay each time (mobile money in Ghana)",
+            ]
         items = [
             "Unlimited reminders on WhatsApp",
             "English (and Twi in Ghana), text or voice notes",
@@ -60,11 +88,17 @@ class Plan:
 
 def build_plans(standard_pesewas: int, premium_pesewas: int, standard_days: int, premium_days: int,
                 premium_sms: int | None = None, standard_sms: int | None = 5,
-                currency: str = "GHS") -> dict[str, Plan]:
-    return {
+                currency: str = "GHS", business_pesewas: int | None = 15000, business_days: int = 30,
+                business_people: int = 10) -> dict[str, Plan]:
+    """`business_pesewas` None: VIVID Business isn't sold or mentioned."""
+    plans = {
         STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, standard_sms, currency),
         PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms, currency),
     }
+    if business_pesewas:
+        plans[BUSINESS] = Plan(BUSINESS, "Business", business_pesewas, business_days, standard_sms, currency,
+                               max(2, business_people))
+    return plans
 
 
 def parse_choice(text: str) -> str | None:

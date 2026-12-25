@@ -6,8 +6,9 @@ from html import escape
 
 from . import BOT_NAME, PRODUCT_NAME, chat_widget
 
-UPDATED = "22 December 2026"
+UPDATED = "25 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
+show_business = True   # VIVID Business is on sale: its page is in the menu
 show_chat = False  # set by create_app when Kuu can answer
 
 
@@ -114,6 +115,7 @@ def _base_url() -> str:
 
 def layout(title: str, main: str, hero: str = "") -> str:
     """Wraps a page in the shared header, footer and styles. `hero` is an optional full-width black band."""
+    business = '<a href="/business">Business</a>' if show_business else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -126,14 +128,14 @@ def layout(title: str, main: str, hero: str = "") -> str:
 <style>{CSS}{chat_widget.CSS if show_chat else ""}</style></head><body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/"><img src="/logo-64.png" alt="" width="36" height="36">{BOT_NAME}</a>
-  <nav><a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a></nav>
+  <nav><a href="/personal">Personal</a>{business}<a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a></nav>
 </div></header>
 {hero}
 <main><div class="wrap">
 {main}
 </div></main>
 <footer><div class="wrap">
-  <a href="/">Home</a><a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a>
+  <a href="/">Home</a><a href="/personal">{BOT_NAME} Personal</a>{business.replace("Business", BOT_NAME + " Business")}<a href="/how-it-works">How it works</a><a href="/pricing">Pricing</a>
   <a href="/privacy">Privacy policy</a><a href="/terms">Terms of service</a><a href="/data-deletion">Delete your data</a>
   <div>Contact: <a href="mailto:{escape(contact_email())}">{escape(contact_email())}</a></div>
   <div>© {UPDATED[-4:]} {PRODUCT_NAME}</div>
@@ -170,6 +172,13 @@ def privacy_page() -> str:
       until they contact {BOT_NAME} themselves (for reminders and groups, by sending the code you forwarded),
       and they can reply <b>stop others</b> at any time to stop all reminders set by other people.</li>
 </ul>
+
+<h2>Teams on {BOT_NAME} Business</h2>
+<p>If someone adds you to their team, we keep your number and the name they gave you, and they see that you're in the
+team. They see the reminders they set for you and whether each is upcoming, done or missed. They <b>can't</b> see
+your own reminders, notes, voice notes or transcripts. You can leave at any time by sending <b>leave team</b>.</p>
+<p>Details a business writes in its reminders, such as a customer's name or what they owe, are kept like any other
+reminder. {BOT_NAME} never contacts those customers.</p>
 
 <h2>Kuu, the website chatbot</h2>
 <p>When you ask Kuu a question on our website, your question and the last few messages of that chat are sent to
@@ -236,6 +245,12 @@ names and figures before you rely on them.</p>
 unless you pay again.</p>
 <p>Prices are {prices}. If you pay with a card from another country{example}, your bank converts
 the amount and may add its own charges.</p>
+<h2>{BOT_NAME} Business</h2>
+<p>A {BOT_NAME} Business plan covers the person who pays and the staff they add, up to the number shown when you pay. Only
+add people who work with you. Each person has to accept before they join, and can leave at any time. When the plan ends,
+the team's free access ends with it; everyone keeps their own reminders and notes. If you move from {BOT_NAME} Personal, the
+days you have left are turned into Business days of the same value.</p>
+<p>If you record customers' names, numbers or debts, you are responsible for having a good reason to keep them.</p>
 <h2>Auto-renew</h2>
 <p>Auto-renew is optional and works with cards only. If you choose it when you pay, you allow us to take the same price
 from that card for each new period, shortly before the current one ends, until you stop it. We message you before every

@@ -1,5 +1,5 @@
 """Ready-made reminders for Ghana and Nigeria, picked from a WhatsApp list (send "ghana", "nigeria", "bills" or
-"ideas"). At most 10 each: WhatsApp's limit for a list."""
+"ideas"), and the VIVID Business tools (send "business"). At most 10 each: WhatsApp's limit for a list."""
 
 from dataclasses import dataclass, replace
 
@@ -14,6 +14,8 @@ class Preset:
     repeat: str | None  # the usual repeat, unless they say otherwise
     ask: str            # the "when?" question
     wish: str = ""      # birthday / anniversary: a ready-made message to send them
+    topic: str = ""     # business tools: which list it shows up in
+    someone: str = "them"   # stands in for {who} when they don't give a name
 
 
 PRESETS = [
@@ -64,7 +66,38 @@ NIGERIA_PRESETS = [
     replace(_GH["birthday"], key="ng_birthday", ask="🎂 *Birthday* · Whose, and when? e.g. *My sister Ngozi, 14 March*"),
     _GH["anniversary"],
 ]
-BY_KEY = {p.key: p for p in PRESETS + NIGERIA_PRESETS}
+BUSINESS_PRESETS = [
+    Preset("biz_callback", "📞 Customer callback", "Call a customer back on time", "call {who} back",
+           "Time to call {who} back.", None,
+           "📞 *Customer callback* · Who, about what, and when? e.g. *Ama, about her invoice, Friday 10am*",
+           topic="callback", someone="the customer"),
+    Preset("biz_payment", "💵 Payment owed to you", "Follow up on money a customer owes", "collect payment from {who}",
+           "Time to follow up on the payment from {who}.", None,
+           "💵 *Payment owed* · Who, how much, and when should I remind you? e.g. *Mr Mensah, 450, Monday 9am*",
+           topic="payment", someone="the customer"),
+    Preset("biz_delivery", "🚚 Delivery", "Send it or expect it on the day", "handle the delivery for {who}",
+           "Time for the delivery for {who}.", None,
+           "🚚 *Delivery* · For whom, what, and when? e.g. *Esi, 3 cartons to Tema, tomorrow 2pm*",
+           topic="delivery", someone="the customer"),
+    Preset("biz_order", "📦 Customer order", "Have it ready before they come", "prepare the order for {who}",
+           "Time to get the order for {who} ready.", None,
+           "📦 *Order* · For whom, what, and when? e.g. *Kojo, 2 cakes, Saturday 8am*",
+           topic="order", someone="the customer"),
+    Preset("biz_supplier", "🧾 Pay a supplier", "Before the due date", "pay {who}",
+           "Time to pay {who}.", None, "🧾 *Pay a supplier* · Who, how much, and when? e.g. *Melcom, 1200, 28th 9am*",
+           someone="the supplier"),
+    Preset("biz_stock", "🛒 Restock", "Check stock and reorder", "check stock and reorder",
+           "Time to check your stock and reorder what's low.", "weekly", "🛒 *Restock* · When? e.g. *every Monday 8am*"),
+    Preset("biz_salaries", "💼 Salaries", "Pay your staff on time", "pay salaries",
+           "Time to pay salaries.", "monthly", "💼 *Salaries* · When? e.g. *28th of every month, 9am*"),
+    Preset("biz_tax", "🏛️ Tax and pension", "Monthly returns and payments", "file and pay tax and pension",
+           "Time to file and pay your tax and staff pension.", "monthly",
+           "🏛️ *Tax and pension* · When? e.g. *10th of every month, 9am*"),
+    Preset("biz_meeting", "🗓️ Meeting", "Client or management meeting", "attend the meeting with {who}",
+           "Time for your meeting with {who}.", None, "🗓️ *Meeting* · With whom, and when? e.g. *the bank, Thursday 11am*",
+           someone="the team"),
+]
+BY_KEY = {p.key: p for p in PRESETS + NIGERIA_PRESETS + BUSINESS_PRESETS}
 
 
 def presets_for(country) -> list[Preset]:

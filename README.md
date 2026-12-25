@@ -150,6 +150,21 @@ A Ghanaian Paystack business can't take naira, and Paystack only offers OPay for
 
 VIVID, the website and Kuu then show naira to Nigerians. Anyone in Nigeria on auto-renew in cedis is asked to choose again.
 
+## Two products
+
+- **VIVID Personal**, for one person: Standard, or Premium (`PREMIUM_ENABLED`).
+- **VIVID Business**, for a small team (`vivid/team.py`): one payment covers the owner and their staff, `BUSINESS_PEOPLE` in all. Price: `BUSINESS_PRICE_PESEWAS` / `BUSINESS_PRICE_NAIRA`. `BUSINESS_ENABLED=false` hides it everywhere.
+
+| Command | What it does |
+|---|---|
+| `business` | The business tools (or the offer, for everyone else) |
+| `add staff Ama 0241234567` | Makes an invitation to forward; Ama joins by sending its code |
+| `team` · `remove staff Ama` · `leave team` | Who's in the team |
+| `remind Ama to ...` · `remind staff to ...` · `tasks` | Staff tasks, and what's done, due or missed |
+| `callbacks` · `payments` · `deliveries` · `orders` | What's still open (`done 4` works before it's due too) |
+
+Staff have Standard features while the owner's plan is active. The owner never sees a member's own reminders or notes. Personal and Business days are converted by price when someone changes product (`extend_subscription`).
+
 ## Auto-renew
 
 People choose when they pay: **Auto-renew** (card only) or **Pay once** (mobile money or card). Paystack can't charge mobile money again without the customer approving it, so those subscribers get a reminder 2 days before their plan ends. Code: `vivid/renewals.py`.

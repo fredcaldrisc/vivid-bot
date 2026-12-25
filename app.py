@@ -128,6 +128,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     app.config["BOT"] = bot
     kuu = kuu or build_kuu(settings)
     pages.show_chat = kuu is not None
+    pages.show_business = settings.business_enabled
 
     def valid_meta_signature(payload: bytes) -> bool:
         header = request.headers.get("X-Hub-Signature-256", "")
@@ -147,7 +148,17 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
 
     @app.get("/how-it-works")
     def how_it_works():
-        return site.how_it_works_page(settings.trial_days)
+        return site.how_it_works_page(settings.trial_days, "business" in settings.plans)
+
+    @app.get("/personal")
+    def personal():
+        return site.personal_page(settings.plans, settings.premium_enabled, settings.trial_days)
+
+    @app.get("/business")
+    def business():
+        if "business" not in settings.plans:
+            abort(404)
+        return site.business_page(settings.plans)
 
     @app.get("/pricing")
     def pricing():

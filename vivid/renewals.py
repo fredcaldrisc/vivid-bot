@@ -47,19 +47,19 @@ class Renewals:
     def is_on(self, user: dict | None) -> bool:
         return bool(user and user.get("renew_auth"))
 
-    def offer(self, phone: str, plan) -> None:
+    def offer(self, phone: str, plan, extra: str = "") -> None:
         """The choice shown after someone picks a plan."""
         note = f"\n\n_{self.bot.price_note}_" if self.bot.price_note else ""
         self.bot.wa.send_buttons(
             phone,
-            f"💳 *{PRODUCT_NAME} {plan.name}*: {plan.price_text} for {plan.days} days. How would you like to pay?\n\n"
+            f"💳 *{plan.title}*: {plan.price_text} for {plan.days} days. How would you like to pay?\n\n"
             f"🔁 *Auto-renew* (card only): {plan.price_text} now, then every {plan.days} days until you stop it.\n"
-            f"💵 *Pay once* ({self.bot.pay_ways}): nothing is taken again. I'll remind you before it ends.{note}",
+            f"💵 *Pay once* ({self.bot.pay_ways}): nothing is taken again. I'll remind you before it ends.{extra}{note}",
             [(f"pay:{plan.key}:auto", "🔁 Auto-renew"), (f"pay:{plan.key}:once", "💵 Pay once")],
         )
 
     def checkout_text(self, plan, url: str) -> str:
-        return (f"🔁 *Auto-renew* · {PRODUCT_NAME} {plan.name}\n"
+        return (f"🔁 *Auto-renew* · {plan.title}\n"
                 f"{plan.price_text} from your card now, then {plan.price_text} every {plan.days} days until you stop it. "
                 "I'll message you before each payment. To stop any time, send *auto-renew off*.\n\n"
                 f"By paying you agree to this. Pay by card here:\n{url}")
@@ -163,7 +163,7 @@ class Renewals:
                                        "choose again.", sms=True)
                 self.db.set_renewal(phone, renew_notice=f"{iso(until)}|")
                 return
-            told = self.bot.notify(phone, f"🔁 Your {PRODUCT_NAME} {plan.name} plan ends {when}. I'll renew it for you: "
+            told = self.bot.notify(phone, f"🔁 Your {plan.title} plan ends {when}. I'll renew it for you: "
                                           f"{plan.price_text} from your {user['renew_card']} for {plan.days} more days. "
                                           "To stop it, send auto-renew off.", sms=True)
             # Not told: no charge. Recorded without a time, so it isn't tried every 20 seconds.
@@ -175,8 +175,8 @@ class Renewals:
         if user.get("plan") not in self.bot.plans:       # free trial: the usual message comes when it ends
             return
         self.db.set_renewal(phone, renew_notice=f"{iso(until)}|")
-        plan = self.bot.plans[self.bot.plan_of(user)]
-        self.bot.notify(phone, f"⏳ Your {PRODUCT_NAME} {plan.name} plan ends {when}. Send *renew* to keep your reminders "
+        plan = self.bot.plans[user["plan"]]
+        self.bot.notify(phone, f"⏳ Your {plan.title} plan ends {when}. Send *renew* to keep your reminders "
                                "coming. Any days left are added on top.")
 
     def _charge(self, user: dict, now) -> None:

@@ -85,6 +85,19 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
     std, pre = plans["standard"], plans["premium"]
     lines = [f"- {plan.name} plan: {plan.price_text} for {plan.days} days. Includes: {'; '.join(plan.features)}."
              for plan in (std, pre)]
+    biz = plans.get("business")
+    lines = [f"- There are two products. {BOT_NAME} Personal is for one person and comes as {std.name} or {pre.name}."
+             + (f" {BOT_NAME} Business is for small businesses and their teams." if biz else "")] + lines
+    if biz:
+        lines.append(f"- {biz.title}: {biz.price_text} for {biz.days} days, one price for up to {biz.people} people "
+                     f"including the one who pays. Includes: {'; '.join(biz.features)}.")
+        lines.append(f"- To get {biz.title}: send \"business\" to {BOT_NAME} and tap Get Business. Then \"add staff Ama "
+                     "0241234567\" gives an invitation to forward; Ama joins with one tap and pays nothing. \"remind staff "
+                     "to ...\" reminds everyone; \"team\" and \"tasks\" show the staff and the tasks set for them; \"remove "
+                     "staff Ama\" removes someone; staff can send \"leave team\". The owner can't see staff's own reminders or "
+                     f"notes. {biz.title} doesn't include the transcriber or unlimited SMS backup. Personal days left are "
+                     "turned into Business days of the same value when someone moves up. The free trial has the Standard features.")
+        lines += [f"- {biz.title}, {t.split(' ', 1)[1]}: {x}" for t, x in site.BUSINESS_FEATURES]
     if trial_days > 0:
         lines.append(f"- Free trial: {trial_days} days, once per WhatsApp number, no payment or card needed. "
                      f"It starts when someone first messages {BOT_NAME} on WhatsApp.")
@@ -92,11 +105,13 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
         lines.append(f"- To subscribe: message {BOT_NAME} on WhatsApp and reply 1 for {std.name} or 2 for {pre.name}.")
     else:
         lines.append(f"- To subscribe: message {BOT_NAME} on WhatsApp and reply 1 for {std.name}. {std.name} is the "
-                     f"plan people can buy at the moment; {pre.name} can't be bought right now.")
+                     f"{BOT_NAME} Personal plan people can buy at the moment; {pre.name} can't be bought right now.")
     if naira_plans:
         nstd, npre = naira_plans["standard"], naira_plans["premium"]
         nigeria = (f"- In Nigeria: people pay in naira: {nstd.name} is {nstd.price_text} for {nstd.days} days and "
-                   f"{npre.name} is {npre.price_text} for {npre.days} days. They can pay once with OPay, their bank or a "
+                   f"{npre.name} is {npre.price_text} for {npre.days} days"
+                   + (f", {nbiz.title} is {nbiz.price_text} for {nbiz.days} days" if (nbiz := naira_plans.get("business")) else "")
+                   + ". They can pay once with OPay, their bank or a "
                    "card (for OPay: open the payment link, choose Bank, then OPay), or choose auto-renew, by card only.")
     else:
         nigeria = ("- In Nigeria: payment is by card only. The price is in Ghana cedis (GHS) and the person's bank "

@@ -49,8 +49,8 @@ def _qr_block() -> str:
 </div>"""
 
 
-def _wa_button(label: str = f"Message {BOT_NAME} on WhatsApp") -> str:
-    return f'<a class="btn btn-wa" href="{escape(whatsapp_link())}" rel="noopener">{escape(label)}</a>'
+def _wa_button(label: str = f"Message {BOT_NAME} on WhatsApp", text: str = "Hi VIVID") -> str:
+    return f'<a class="btn btn-wa" href="{escape(whatsapp_link(text))}" rel="noopener">{escape(label)}</a>'
 
 
 def _cta() -> str:
@@ -93,12 +93,15 @@ FEATURE_GROUPS = [
 ]
 
 
-def _feature_sections() -> str:
+def _cards(names: list[str]) -> str:
     cards = {title.split(" ", 1)[1]: (title, text) for title, text in FEATURES + [SMS_FEATURE]}
+    return "\n".join(f'<li class="card"><h3>{cards[n][0]}</h3><p>{cards[n][1]}</p></li>' for n in names)
+
+
+def _feature_sections() -> str:
     html = []
     for heading, names in FEATURE_GROUPS:
-        items = "\n".join(f'<li class="card"><h3>{cards[n][0]}</h3><p>{cards[n][1]}</p></li>' for n in names)
-        html.append(f'<h2>{heading}</h2>\n<ul class="cards">\n{items}\n</ul>')
+        html.append(f'<h2>{heading}</h2>\n<ul class="cards">\n{_cards(names)}\n</ul>')
     return "\n\n".join(html)
 
 
@@ -122,12 +125,6 @@ translates it into English and keeps the original too.</p>
 </div>"""
 
 
-def _plans_summary(plans: dict, premium_enabled: bool) -> str:
-    std, pre = plans["standard"], plans["premium"]
-    return (f"<b>{std.name}</b> {std.price_text} for {std.days} days, or <b>{pre.name}</b> "
-            f"{pre.price_text} for {pre.days} days with unlimited SMS backup and the transcriber")
-
-
 def _trial_text(trial_days: int) -> str:
     return f"Try it free for {trial_days} days. No payment needed to start." if trial_days > 0 else ""
 
@@ -138,21 +135,61 @@ def _nigeria_answer(naira_plans: dict | None, premium_enabled: bool) -> str:
                 "charge. Your card must be allowed to pay abroad.")
     std, pre = naira_plans["standard"], naira_plans["premium"]
     more = f" and {pre.name} is <b>{pre.price_text}</b> for {pre.days} days" if premium_enabled else ""
+    if biz := naira_plans.get("business"):
+        more += f", and {biz.title} is <b>{biz.price_text}</b> for {biz.days} days"
     return (f"Yes, in naira, with <b>OPay</b>, your bank or a card. On Nigerian numbers {std.name} is "
             f"<b>{std.price_text}</b> for {std.days} days{more}. To use OPay, open the payment link, choose "
             "<b>Bank</b>, then <b>OPay</b>.")
 
 
+PRODUCT_CSS = """<style>
+  .products { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 1rem 0 2rem; }
+  @media (min-width: 620px) { .products { grid-template-columns: 1fr 1fr; } }
+  .product { background: var(--card); border: 1px solid var(--line); border-top: 5px solid #ff8a00; border-radius: 18px;
+             padding: 18px; display: flex; flex-direction: column; }
+  .product.biz { border-top-color: #8b3dff; }
+  .product h2 { margin: 0; font-size: 1.35rem; } .product p { margin: .4rem 0; }
+  .product ul { margin: .5rem 0 1rem; padding-left: 1.2rem; flex: 1; } .product li { margin: .3rem 0; }
+  .product .btn { align-self: flex-start; margin: .4rem 0 0; }
+</style>"""
+
+
+def _product_cards(plans: dict, premium_enabled: bool) -> str:
+    """The two products side by side: one person, or a small business."""
+    std, pre, biz = plans["standard"], plans["premium"], plans.get("business")
+    personal = f"""<div class="product"><h2>👤 {BOT_NAME} Personal</h2>
+  <p class="muted">For you: work, school and home.</p>
+  <ul><li>Appointments and personal commitments</li><li>Assignments and deadlines</li><li>Bills and recurring tasks</li>
+  <li>Sticky notes and photos turned into reminders</li><li>Lectures and recordings to text (Premium)</li></ul>
+  <p><b>{std.name}</b> {std.price_text} for {std.days} days<br><b>{pre.name}</b> {pre.price_text} for {pre.days} days</p>
+  <a class="btn btn-ghost" href="/personal">See {BOT_NAME} Personal</a></div>"""
+    if not biz:
+        return f'{PRODUCT_CSS}\n<div class="products">\n{personal}\n</div>'
+    return f"""{PRODUCT_CSS}
+<div class="products">
+{personal}
+<div class="product biz"><h2>🏢 {BOT_NAME} Business</h2>
+  <p class="muted">For small businesses and their teams.</p>
+  <ul><li>Customer callbacks</li><li>Payments customers owe you</li><li>Deliveries and orders</li>
+  <li>Staff tasks, with a message when each is done</li><li>Reminders to one person, the team or a group</li></ul>
+  <p><b>{biz.price_text}</b> for {biz.days} days<br>One payment covers up to <b>{biz.people} people</b></p>
+  <a class="btn btn-ghost" href="/business">See {BOT_NAME} Business</a></div>
+</div>"""
+
+
 def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, naira_plans: dict | None = None) -> str:
     trial = f'\n  <p class="trial">🎁 {_trial_text(trial_days)}</p>' if trial_days > 0 else ""
+    both = " For you, or for your whole business." if "business" in plans else ""
     hero = f"""<section class="hero"><div class="wrap welcome">
   <img class="kuu" src="/kuu.jpg" alt="Kuu, in a dark suit with a {BOT_NAME} pin, arms folded" width="760" height="1000">
   <p class="says">Hello, my name is <b>Kuu</b>.</p>
   <div class="pitch"><h1>Never forget <span class="grad">what matters</span>.</h1>
-  <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note. For Ghana 🇬🇭 and Nigeria 🇳🇬, in English (and Twi).</p>
+  <p>{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note.{both} In Ghana 🇬🇭 and Nigeria 🇳🇬, in English (and Twi).</p>
   {_wa_button()}<a class="btn btn-ghost" href="/how-it-works">How it works</a>{trial}</div>
 </div></section>"""
-    main = f"""<h2>Looks like this</h2>
+    main = f"""{_product_cards(plans, premium_enabled)}
+
+<h2>Looks like this</h2>
 <div class="chat" aria-label="Example WhatsApp conversation">
   <div class="you">Remind me to call mom at 6:30pm</div>
   <div class="bot">Got it ✅ Tell me the vivid description: what exactly should I remind you?</div>
@@ -160,9 +197,35 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, na
   <div class="bot">⏰ 6:30pm: Call Mom and ask her if she has taken her medication. Tap ✅ Done when you've done it.</div>
 </div>
 
+<h2>Why {BOT_NAME}</h2>
+<ul class="cards">
+{_cards(["Just WhatsApp", "Text or voice notes", "Nudges until Done", "SMS backup"])}
+</ul>
+
+<h2>Paying is simple</h2>
+<p>Pay with mobile money or card in Ghana, or {"with OPay, bank or card" if naira_plans else "by card"} in Nigeria. <a href="/pricing">See pricing</a>.</p>
+{_cta()}"""
+    return layout(f"{PRODUCT_NAME} on WhatsApp", main, hero)
+
+
+def personal_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0) -> str:
+    std, pre = plans["standard"], plans["premium"]
+    main = f"""<h1>👤 {BOT_NAME} Personal</h1>
+<p>Everything you have to remember, handled in one WhatsApp chat. {_trial_text(trial_days)}</p>
+{_wa_button()}
+<h2>What it remembers for you</h2>
+<ul class="cards">
+  <li class="card"><h3>🗓️ Appointments</h3><p>Hospital reviews, interviews, meetings. Send a photo of the card and {BOT_NAME} reads the date.</p></li>
+  <li class="card"><h3>📚 Assignments and deadlines</h3><p>Send your lecture or exam timetable once and get a reminder for every class and paper.</p></li>
+  <li class="card"><h3>💡 Bills</h3><p>Electricity, rent, school fees, TV and susu or ajo, before they're due.</p></li>
+  <li class="card"><h3>🤝 Personal commitments</h3><p>Birthdays, promises, family duties, with a message ready to send.</p></li>
+  <li class="card"><h3>🔁 Recurring tasks</h3><p>Medicine every day, church every Sunday, savings every 25th.</p></li>
+  <li class="card"><h3>🎧 Recordings</h3><p>With Premium, lectures and meetings become text and study notes.</p></li>
+</ul>
+
 {_feature_sections()}
 
-<h2>Your whole group, one tap</h2>
+<h2>A WhatsApp group, one tap</h2>
 <div class="chat" aria-label="Example of a group reminder">
   <div class="you">Remind Choir group to come for rehearsal Saturday 4pm</div>
   <div class="bot">✅ <b>Choir</b> group<br>📝 Come for rehearsal<br>🕐 Saturday 4:00 PM</div>
@@ -172,14 +235,65 @@ def home_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, na
 
 {TRANSCRIBER_SECTION}
 
-<h2>Simple pricing</h2>
-<p>{_trial_text(trial_days) + " Then " if trial_days > 0 else ""}{_plans_summary(plans, premium_enabled)}.
-Pay with mobile money or card in Ghana, or {"with OPay, bank or card" if naira_plans else "by card"} in Nigeria. <a href="/pricing">See pricing</a>.</p>
+<h2>Price</h2>
+<p><b>{std.name}</b> {std.price_text} for {std.days} days, or <b>{pre.name}</b> {pre.price_text} for {pre.days} days with
+unlimited SMS backup and the transcriber. <a href="/pricing">See pricing</a>.</p>
 {_cta()}"""
-    return layout(f"{PRODUCT_NAME} on WhatsApp", main, hero)
+    return layout(f"{BOT_NAME} Personal", main)
 
 
-def how_it_works_page(trial_days: int = 0) -> str:
+BUSINESS_FEATURES = [
+    ("📞 Customer callbacks", "“Ama, about her invoice, Friday 10am.” VIVID reminds you to call, with the details in front of you."),
+    ("💵 Payments owed", "Keep a list of who owes you and how much, and get reminded to follow up. Mark it done when they pay."),
+    ("🚚 Deliveries", "What goes out or comes in, where and when, so no customer is left waiting."),
+    ("📦 Orders", "Every order with its pickup time, and a reminder in time to get it ready."),
+    ("✅ Staff tasks", "“Remind Kofi to open the shop tomorrow 8am.” Kofi gets it on his own WhatsApp, and you hear when it's done. Send “tasks” to see what's done, due and missed."),
+    ("📢 One person, the team or a group", "Remind one person, everyone at once with “remind staff to…”, or post in your WhatsApp group with one tap."),
+    ("🧾 The regular duties", "Supplier payments, restocking, salaries, tax and pension, and meetings, set once and repeated."),
+    ("👥 One payment, whole team", "Add staff by WhatsApp number. Each one gets VIVID for their own reminders too, at no cost to them."),
+]
+
+
+def business_page(plans: dict) -> str:
+    biz = plans["business"]
+    cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{x}</p></li>' for t, x in BUSINESS_FEATURES)
+    main = f"""<h1>🏢 {BOT_NAME} Business</h1>
+<p>Remember every customer, payment, delivery and task, without a new app for your staff to learn.
+<b>{biz.price_text}</b> for {biz.days} days covers up to <b>{biz.people} people</b>, you included.</p>
+{_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}
+<h2>What it does for your business</h2>
+<ul class="cards">
+{cards}
+</ul>
+
+<h2>Looks like this</h2>
+<div class="chat" aria-label="Example of {BOT_NAME} Business">
+  <div class="you">Remind Kofi to deliver 3 cartons to Tema tomorrow 2pm</div>
+  <div class="bot">✅ I'll remind <b>Kofi</b><br>📝 deliver 3 cartons to Tema<br>🕐 Tomorrow 2:00 PM</div>
+  <div class="bot">✅ <b>Kofi</b> did it: deliver 3 cartons to Tema</div>
+  <div class="you">payments</div>
+  <div class="bot">💵 <b>Payments owed to you</b><br><b>14</b>. collect payment from Mr Mensah · Mon 9:00 AM<br>
+    <b>17</b>. collect payment from Esi · Wed 10:00 AM</div>
+</div>
+
+<h2>Start in three steps</h2>
+<ol class="steps">
+  <li><b>Send “business”</b> to {BOT_NAME} on WhatsApp and tap <b>Get Business</b> to pay.</li>
+  <li><b>Add your staff.</b> Send “add staff Ama 0241234567” and forward the invitation. Ama joins with one tap.</li>
+  <li><b>Set the work.</b> Send “remind Ama to…” or “remind staff to…”. Send “business” to add a callback, payment,
+      delivery or order.</li>
+</ol>
+
+<h2>What you see, and what you don't</h2>
+<p>You see the tasks <b>you</b> set and whether they're done or missed. You never see a staff member's own reminders,
+notes or voice notes. Everyone chooses to join, and can leave at any time.</p>
+<div class="cta">{_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}</div>"""
+    return layout(biz.title, main)
+
+
+def how_it_works_page(trial_days: int = 0, business: bool = False) -> str:
+    biz_card = ("""  <li class="card"><h3>business · add staff · tasks</h3><p>VIVID Business: your tools, your team and the tasks you set.</p></li>
+""" if business else "")
     new_here = (f"New here? Your first <b>{trial_days} days are free</b>, with no payment needed. After that, "
                 f"{BOT_NAME} sends you a link to subscribe with mobile money (Ghana) or card."
                 if trial_days > 0 else
@@ -235,7 +349,7 @@ def how_it_works_page(trial_days: int = 0) -> str:
   <li class="card"><h3>themes · theme knust</h3><p>See the themes, then pick one: kente, pastel, dark, or your university.</p></li>
   <li class="card"><h3>auntie on · report card</h3><p>Strict Auntie nudges, and your week as a shareable picture.</p></li>
   <li class="card"><h3>ghana · nigeria</h3><p>Quick reminders: electricity top-up, rent, school fees, DStv / GOtv, susu or ajo, birthdays and more.</p></li>
-  <li class="card"><h3>status</h3><p>Check your plan and when it ends.</p></li>
+{biz_card}  <li class="card"><h3>status</h3><p>Check your plan and when it ends.</p></li>
   <li class="card"><h3>renew · auto-renew on · auto-renew off</h3><p>Pay for the next period, or let your card renew it. Stop whenever you like.</p></li>
   <li class="card"><h3>transcribe</h3><p>Premium: turn voice notes and recordings into text (Twi translated into English), as PDF or Word.</p></li>
   <li class="card"><h3>premium</h3><p>See what Premium adds: unlimited SMS backup and the transcriber.</p></li>
@@ -246,71 +360,72 @@ def how_it_works_page(trial_days: int = 0) -> str:
     return layout("How it works", main)
 
 
-def _plan_card(plan, number: int) -> str:
+def _plan_card(plan, then: str, text: str = "Hi VIVID") -> str:
     items = "\n".join(f"    <li>{escape(f)}</li>" for f in plan.features)
     return f"""<div class="price">
-  <p class="muted">{PRODUCT_NAME} {escape(plan.name)}</p>
+  <p class="muted">{escape(plan.title)}</p>
   <p class="amount">{plan.price_text}</p>
-  <p class="muted">for {plan.days} days</p>
+  <p class="muted">for {plan.days} days{f", up to {plan.people} people" if plan.people > 1 else ""}</p>
   <ul>
 {items}
   </ul><br>
-  {_wa_button(f"Get {plan.name} on WhatsApp")}
-  <p class="muted">Then reply <b>{number}</b> to {BOT_NAME}.</p>
+  {_wa_button(f"Get {plan.name} on WhatsApp", text)}
+  <p class="muted">{then}</p>
 </div>"""
 
 
 def pricing_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0, naira_plans: dict | None = None) -> str:
-    std, pre = plans["standard"], plans["premium"]
+    std, pre, biz = plans["standard"], plans["premium"], plans.get("business")
     trial = (f'<p class="trial-box">🎁 <b>{trial_days}-day free trial.</b> Message {BOT_NAME} on WhatsApp and '
              f"start straight away. No payment, no card. Subscribe when the trial ends.</p>"
              if trial_days > 0 else "")
-    if not premium_enabled:
+    if premium_enabled:
+        personal = f"""<div class="cards">
+{_plan_card(std, f"Then reply <b>1</b> to {BOT_NAME}.")}
+{_plan_card(pre, f"Then reply <b>2</b> to {BOT_NAME}.")}
+</div>"""
+        reply = f"reply <b>1</b> for {std.name} or <b>2</b> for {pre.name}"
+        upgrade = f" Already on {std.name}? Send <b>premium</b> to upgrade."
+    else:
         premium_items = "\n".join(f"    <li>{escape(f)}</li>" for f in pre.features)
-        main = f"""<h1>Pricing</h1>
-<p class="muted">No app, no contract.</p>
-{trial}
-<style>
+        personal = f"""<style>
   .premium-info {{ margin-top: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 18px;
                   padding: .9rem 1.2rem; }}
   .premium-info summary {{ cursor: pointer; font-weight: 700; list-style-position: inside; }}
   .premium-info ul {{ margin: .75rem 0 .25rem; }}
 </style>
-{_plan_card(std, 1)}
+{_plan_card(std, f"Then reply <b>1</b> to {BOT_NAME}.")}
 <details class="premium-info">
-  <summary>{PRODUCT_NAME} {escape(pre.name)}: {pre.price_text} for {pre.days} days</summary>
+  <summary>{escape(pre.title)}: {pre.price_text} for {pre.days} days</summary>
   <ul>
 {premium_items}
   </ul>
-</details>
-<h2>How do I pay?</h2>
-<p>Message {BOT_NAME} on WhatsApp and reply <b>1</b>. {BOT_NAME} sends you a secure Paystack link where you pay
-with mobile money or card, and confirms on WhatsApp as soon as the payment goes through.</p>
-<h2>Can I pay from Nigeria?</h2>
-<p>{_nigeria_answer(naira_plans, premium_enabled)}</p>
-<h2>Can it renew by itself?</h2>
-<p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
-end of each period until you stop it, and {BOT_NAME} messages you before every payment. <b>Pay once</b> never takes
-anything again. Auto-renew works with cards only, because mobile money payments must be approved on your phone each
-time.</p>
-<h2>Can I stop?</h2>
-<p>Yes. If you paid once, your plan simply ends after {std.days} days unless you pay again, and {BOT_NAME} reminds you
-before it does. If you chose auto-renew, send <b>auto-renew off</b> at any time: no more payments are taken and
-your plan runs to its end date. You can also
-<a href="/data-deletion">delete all your data</a> at any time.</p>"""
-        return layout("Pricing", main)
+</details>"""
+        reply = f"reply <b>1</b> for {BOT_NAME} Personal"
+        upgrade = ""
+    business = team = ""
+    if biz:
+        business = f"""<h2 id="business">🏢 {BOT_NAME} Business</h2>
+<p class="muted">For small businesses and their teams. <a href="/business">See what it does</a></p>
+{_plan_card(biz, "Then tap <b>Get Business</b>.", biz.title)}"""
+        reply += ", or send <b>business</b>"
+        team = f"""<h2>How does the Business team work?</h2>
+<p>One person pays {biz.price_text}, then adds up to {biz.people - 1} staff by WhatsApp number. Each person accepts once and
+pays nothing. You can add or remove people at any time.</p>
+<h2>Can I move from Personal to Business?</h2>
+<p>Yes, at any time. The days you have left are turned into Business days of the same value and added on top.</p>
+"""
     main = f"""<h1>Pricing</h1>
-<p class="muted">Two simple plans. No app, no contract.</p>
+<p class="muted">{"Two products. " if biz else ""}No app, no contract.</p>
 {trial}
-<div class="cards">
-{_plan_card(std, 1)}
-{_plan_card(pre, 2)}
-</div>
+<h2 id="personal">👤 {BOT_NAME} Personal</h2>
+<p class="muted">For one person. <a href="/personal">See what it does</a></p>
+{personal}
+{business}
 <h2>How do I pay?</h2>
-<p>Message {BOT_NAME} on WhatsApp and reply <b>1</b> for {std.name} or <b>2</b> for {pre.name}. {BOT_NAME}
-sends you a secure Paystack link where you pay with mobile money or card, and confirms on WhatsApp as soon as
-the payment goes through. Already on {std.name}? Send <b>premium</b> to upgrade.</p>
-<h2>Can I pay from Nigeria?</h2>
+<p>Message {BOT_NAME} on WhatsApp and {reply}. {BOT_NAME} sends you a secure Paystack link where you pay
+with mobile money or card, and confirms on WhatsApp as soon as the payment goes through.{upgrade}</p>
+{team}<h2>Can I pay from Nigeria?</h2>
 <p>{_nigeria_answer(naira_plans, premium_enabled)}</p>
 <h2>Can it renew by itself?</h2>
 <p>Yes, if you choose it. {BOT_NAME} asks when you pay: <b>Auto-renew</b> takes the same amount from your card at the
@@ -318,7 +433,7 @@ end of each period until you stop it, and {BOT_NAME} messages you before every p
 anything again. Auto-renew works with cards only, because mobile money payments must be approved on your phone each
 time.</p>
 <h2>Can I stop?</h2>
-<p>Yes. If you paid once, your plan simply ends after its {std.days} days ({std.name}) or {pre.days} days ({pre.name}) unless you pay again, and {BOT_NAME} reminds you
+<p>Yes. If you paid once, your plan simply ends on its last day unless you pay again, and {BOT_NAME} reminds you
 before it does. If you chose auto-renew, send <b>auto-renew off</b> at any time: no more payments are taken and
 your plan runs to its end date. You can also
 <a href="/data-deletion">delete all your data</a> at any time.</p>"""
