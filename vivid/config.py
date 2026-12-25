@@ -1,5 +1,6 @@
 """All settings come from environment variables (or a local .env file)."""
 
+import hmac
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -112,7 +113,9 @@ class Settings:
                            self.standard_days, self.premium_days, self.premium_sms_backups,
                            self.standard_sms_backups,
                            business_pesewas=self.business_price_pesewas if self.business_enabled else None,
-                           business_days=self.business_days, business_people=self.business_people)
+                           business_days=self.business_days, business_people=self.business_people,
+                           premium_calls=self.premium_calls if self.calls_on else 0,
+                           business_calls=self.business_calls if self.calls_on else 0)
 
     @property
     def naira_plans(self):
@@ -125,7 +128,9 @@ class Settings:
                            self.standard_days, self.premium_days, self.premium_sms_backups,
                            self.standard_sms_backups, currency="NGN",
                            business_pesewas=self.business_price_naira * 100 if self.business_enabled else None,
-                           business_days=self.business_days, business_people=self.business_people)
+                           business_days=self.business_days, business_people=self.business_people,
+                           premium_calls=self.premium_calls if self.calls_on else 0,
+                           business_calls=self.business_calls if self.calls_on else 0)
 
     # Offer "auto-renew by card" when people pay (Paystack can't auto-charge mobile money).
     auto_renew: bool = field(default_factory=lambda: _bool("AUTO_RENEW", "true"))
@@ -137,6 +142,25 @@ class Settings:
     sms_countries: tuple = field(default_factory=lambda: tuple(
         c.strip() for c in os.environ.get("SMS_COUNTRIES", "233").split(",") if c.strip()))
     sms_sender: str = field(default_factory=lambda: os.environ.get("SMS_SENDER_ID", "VIVID"))
+    # Reminders by phone call (Arkesel voice): Premium and Business only. Needs ARKESEL_API_KEY and GOOGLE_TTS_API_KEY.
+    calls_enabled: bool = field(default_factory=lambda: _bool("CALLS_ENABLED", "false"))
+    premium_calls: int = field(default_factory=lambda: int(os.environ.get("PREMIUM_CALLS", "30")))
+    business_calls: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_CALLS", "100")))
+    call_countries: tuple = field(default_factory=lambda: tuple(
+        c.strip() for c in os.environ.get("CALL_COUNTRIES", "233").split(",") if c.strip()))
+    call_voice_id: str = field(default_factory=lambda: os.environ.get("ARKESEL_VOICE_ID", ""))   # number calls come from
+    google_tts_key: str = field(default_factory=lambda: _secret("GOOGLE_TTS_API_KEY"))     # reads the reminder aloud
+    google_tts_voice: str = field(default_factory=lambda: os.environ.get("GOOGLE_TTS_VOICE", "en-GB-Wavenet-A"))
+
+    @property
+    def calls_on(self) -> bool:
+        return self.calls_enabled and bool(self.arkesel_api_key) and bool(self.google_tts_key)
+
+    @property
+    def call_report_token(self) -> str:
+        """The secret part of the address Arkesel reports to (it can't sign its messages)."""
+        return hmac.new(self.arkesel_api_key.encode(), b"vivid-call-report", "sha256").hexdigest()[:32]
+
     # A fired reminder not marked Done within this many minutes becomes Missed.
     missed_after_minutes: int = field(default_factory=lambda: int(os.environ.get("MISSED_AFTER_MINUTES", "120")))
 

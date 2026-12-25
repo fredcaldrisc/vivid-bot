@@ -171,6 +171,12 @@ A task with a due date books an ordinary reminder (`reminders.card_id`), and Don
 
 Staff have Standard features while the owner's plan is active. The owner never sees a member's own reminders or notes. Personal and Business days are converted by price when someone changes product (`extend_subscription`).
 
+## WhatsApp, SMS or a phone call
+
+Every reminder goes out on WhatsApp, where the details and the Done button are. People can add an SMS (any plan) or a phone call (Premium and Business): with the buttons under a new reminder, in words (`call me at 5am to pray`, `remind Ama by call to open the shop tomorrow 8am`), or for everything with `alerts`, `calls on` / `calls off`, `sms on` / `sms off`. Code: `vivid/calls.py`.
+
+Calls are off, and not mentioned anywhere, until `CALLS_ENABLED=true` with `ARKESEL_API_KEY` and `GOOGLE_TTS_API_KEY` (a Google Cloud key limited to the Text-to-Speech API) set. Google reads the reminder aloud, Arkesel rings the phone and plays it. With `PUBLIC_BASE_URL` set, Arkesel reports back; an unanswered call is tried once more after 3 minutes. `PREMIUM_CALLS` (30) and `BUSINESS_CALLS` (100, shared by the team) are answered calls per 30 days. `calls off` always wins, even for reminders set by someone else.
+
 ## Auto-renew
 
 People choose when they pay: **Auto-renew** (card only) or **Pay once** (mobile money or card). Paystack can't charge mobile money again without the customer approving it, so those subscribers get a reminder 2 days before their plan ends. Code: `vivid/renewals.py`.

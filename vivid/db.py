@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS team (        -- VIVID Business: people covered by th
     label TEXT NOT NULL,                 -- what the owner calls them
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS calls (       -- reminders by phone call
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reminder_id INTEGER NOT NULL,
+    payer TEXT NOT NULL,                 -- whose monthly calls it counts against
+    campaign TEXT,                       -- Arkesel's id
+    status TEXT NOT NULL,                -- SUBMITTED | ANSWERED | NO ANSWER | BUSY | FAILED
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_calls_payer ON calls(payer, created_at);
 CREATE TABLE IF NOT EXISTS projects (    -- VIVID Business boards; everyone in the owner's team sees them
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner TEXT NOT NULL,
@@ -156,6 +165,8 @@ REMINDER_MIGRATIONS = {
     "invite_code": "TEXT",                       # waiting for that person to accept this invite
     "group_id": "TEXT",                          # post it in this WhatsApp group (Groups API)
     "topic": "TEXT",                             # business tools: callback | payment | delivery | order | task
+    "alert": "TEXT",                             # chosen for this one: whatsapp | sms | call (NULL: their usual)
+    "call_count": "INTEGER NOT NULL DEFAULT 0",  # times the phone was rung
     "card_id": "INTEGER",                        # the project task this reminder is for
     "share_group": "TEXT",                       # name of their own group: they post it with one tap
 }
@@ -172,6 +183,8 @@ USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium | business
                    "ref_rewarded": "INTEGER",    # 1 once the inviter got their free week
                    "gift_note": "TEXT",          # "Ama gifted you..." waiting to be shown
                    "brief": "TEXT",              # morning brief: bible | motivation | NULL
+                   "alert": "TEXT",              # how they usually want reminders: sms | call | NULL (WhatsApp)
+                   "no_calls": "INTEGER",        # 1: never ring this phone
                    "brief_date": "TEXT",         # last day a morning brief went out
                    # Auto-renew by card (vivid/renewals.py); renew_auth is NULL when it's off
                    "renew_auth": "TEXT",         # Paystack's code for the card (useless without the secret key)
@@ -248,7 +261,7 @@ class Database:
 
     def set_user_field(self, phone: str, field: str, value) -> None:
         if field not in ("theme", "personality", "report_week", "ref_code", "referred_by", "ref_rewarded",
-                         "gift_note", "brief", "brief_date"):
+                         "gift_note", "brief", "brief_date", "alert", "no_calls"):
             raise ValueError(field)
         self._exec(f"UPDATE users SET {field} = ? WHERE phone = ?", (value, phone))
 
@@ -396,6 +409,35 @@ class Database:
     def release_sms(self, reminder_id: int) -> None:
         self._exec("UPDATE reminders SET sms_count = MAX(sms_count - 1, 0) WHERE id = ?", (reminder_id,))
 
+    # ---- SMS and calls people chose (vivid/calls.py) ----
+    def set_alert(self, reminder_id: int, alert: str) -> None:
+        self._exec("UPDATE reminders SET alert = ? WHERE id = ?", (alert, reminder_id))
+
+    def just_fired(self, since: datetime) -> list[dict]:
+        rows = self._exec("SELECT * FROM reminders WHERE fired_at >= ? AND outcome IS NULL AND group_id IS NULL"
+                          " AND status IN ('sent', 'awaiting_play', 'failed') ORDER BY fired_at", (iso(since),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def claim_call(self, reminder_id: int, expected: int, new: int) -> bool:
+        return self._exec("UPDATE reminders SET call_count = ? WHERE id = ? AND call_count = ?",
+                          (new, reminder_id, expected)).rowcount == 1
+
+    def add_call(self, reminder_id: int, payer: str, campaign: str | None, status: str) -> None:
+        self._exec("INSERT INTO calls (reminder_id, payer, campaign, status, created_at) VALUES (?, ?, ?, ?, ?)",
+                   (reminder_id, payer, campaign, status, iso(utcnow())))
+
+    def last_call(self, reminder_id: int) -> dict | None:
+        row = self._exec("SELECT * FROM calls WHERE reminder_id = ? ORDER BY id DESC LIMIT 1", (reminder_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_call_status(self, campaign: str, status: str) -> None:
+        self._exec("UPDATE calls SET status = ? WHERE campaign = ? AND status != 'ANSWERED'", (status, campaign))
+
+    def calls_used(self, payer: str, since: datetime) -> int:
+        """Answered calls, and those whose result isn't known: the ones that may cost money."""
+        return self._exec("SELECT COUNT(*) FROM calls WHERE payer = ? AND created_at >= ? AND status IN ('ANSWERED', 'SUBMITTED')",
+                          (payer, iso(since))).fetchone()[0]
+
     # ---- nudge: repeat delivered reminders until Done ----
     def nudge_due(self, sent_before: datetime, max_repeats: int) -> list[dict]:
         """Reminders that reached the phone, aren't Done yet, and were last sent long enough ago."""
@@ -433,7 +475,7 @@ class Database:
         """Puts a reminder that already went off back in the queue for a new time."""
         cur = self._exec(
             "UPDATE reminders SET status = 'pending', due_at = ?, fired_at = NULL, sent_at = NULL, delivery = NULL,"
-            " nudge_count = 0, last_sent_at = NULL, sms_count = 0, outcome = NULL, outcome_at = NULL"
+            " nudge_count = 0, last_sent_at = NULL, sms_count = 0, call_count = 0, outcome = NULL, outcome_at = NULL"
             " WHERE id = ? AND phone = ? AND status != 'cancelled' AND fired_at IS NOT NULL"
             " AND (outcome IS NULL OR outcome = 'missed')",
             (iso(due), reminder_id, phone),
@@ -488,6 +530,8 @@ class Database:
             self._conn.execute(
                 "DELETE FROM message_map WHERE reminder_id IN (SELECT id FROM reminders WHERE phone = ?)", (phone,)
             )
+            self._conn.execute("DELETE FROM calls WHERE payer = ? OR reminder_id IN"
+                               " (SELECT id FROM reminders WHERE phone = ?)", (phone, phone))
             self._conn.execute("DELETE FROM reminders WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM notes WHERE phone = ?", (phone,))
             self._conn.execute("DELETE FROM transcripts WHERE phone = ?", (phone,))

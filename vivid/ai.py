@@ -39,6 +39,10 @@ Read the user's message and extract:
   weekday, Monday to Friday), "weekly" (every Monday, every week, weekly), "monthly" (every month, monthly,
   "on the 25th of every month"), "yearly" (every year, birthdays, anniversaries); "none" if it happens once.
   For a repeating reminder, due_local is the first time it happens.
+- alert: only if the user says how VIVID itself should reach them (or the person being reminded): "call" if VIVID
+  should ring the phone ("call me at 5am to pray", "wake me up with a call at 4"), "sms" if it should send an SMS
+  ("text me", "by SMS"), "whatsapp" for WhatsApp only. "Call me at <time> to/about/for..." is a reminder. Something they
+  must do themselves is not an alert ("remind me to call mom", "text Kofi at 6"). Otherwise an empty string.
 - language: "tw" if the user mainly wrote Twi, otherwise "en".
 
 If a date is given with no time, use 08:00. If a date (day and month) has already passed this year, use
@@ -171,6 +175,7 @@ class Understanding(BaseModel):
     due_local: str = Field(description='"YYYY-MM-DDTHH:MM" local time, or empty string')
     language: str = Field(description='"en" or "tw"')
     repeat: Literal["none", "daily", "weekdays", "weekly", "monthly", "yearly"] = "none"
+    alert: Literal["", "whatsapp", "sms", "call"] = ""
 
     @property
     def is_reminder(self) -> bool:

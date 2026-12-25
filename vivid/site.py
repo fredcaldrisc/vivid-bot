@@ -238,7 +238,7 @@ def personal_page(plans: dict, premium_enabled: bool = True, trial_days: int = 0
 
 <h2>Price</h2>
 <p><b>{std.name}</b> {std.price_text} for {std.days} days, or <b>{pre.name}</b> {pre.price_text} for {pre.days} days with
-unlimited SMS backup and the transcriber. <a href="/pricing">See pricing</a>.</p>
+unlimited SMS backup{", reminders by phone call" if pre.calls else ""} and the transcriber. <a href="/pricing">See pricing</a>.</p>
 {_cta()}"""
     return layout(f"{BOT_NAME} Personal", main)
 
@@ -247,7 +247,7 @@ BUSINESS_FEATURES = [
     ("📋 Projects on a board", "Every project has three lists: To do, Doing and Done. Move a task with one tap, and the whole team sees where the work stands, all inside WhatsApp."),
     ("📝 Tasks with everything in them", "“Add task buy paint to Shop opening for Ama by Friday 5pm.” Each task has a person, a due date, a checklist, comments and an urgent mark. Ama is told, and reminded when it's due."),
     ("📊 Progress at a glance", "Send “progress” to see how far each project is, what's late, and who has too much to do. Send “my tasks” for your own list."),
-    ("📞 Customer callbacks", "“Ama, about her invoice, Friday 10am.” VIVID reminds you to call, with the details in front of you."),
+    ("📞 Customer callbacks", "“Ama 0241234567, about her invoice, Friday 10am.” VIVID reminds you on time, with the details in front of you and her number ready to tap."),
     ("💵 Payments owed", "Keep a list of who owes you and how much, and get reminded to follow up. Mark it done when they pay."),
     ("🚚 Deliveries", "What goes out or comes in, where and when, so no customer is left waiting."),
     ("📦 Orders", "Every order with its pickup time, and a reminder in time to get it ready."),
@@ -258,9 +258,19 @@ BUSINESS_FEATURES = [
 ]
 
 
+def calls_feature(plans: dict) -> tuple[str, str] | None:
+    """Phone call reminders, described only while they're switched on."""
+    who = [f"{p.calls} answered calls {'for the team ' if p.key == 'business' else ''}on {p.title}" for p in plans.values() if p.calls]
+    if not who:
+        return None
+    return ("📞 Phone call reminders", "Choose how each reminder comes: WhatsApp only, with an SMS, or with a phone call that rings "
+            f"and reads it to you. In Ghana, every 30 days: {', '.join(who)}. If you miss the call, VIVID rings once more.")
+
+
 def business_page(plans: dict) -> str:
     biz = plans["business"]
-    cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{x}</p></li>' for t, x in BUSINESS_FEATURES)
+    calls = [calls_feature(plans)] if biz.calls else []
+    cards = "\n".join(f'<li class="card"><h3>{t}</h3><p>{x}</p></li>' for t, x in BUSINESS_FEATURES[:3] + calls + BUSINESS_FEATURES[3:])
     main = f"""<h1>🏢 {BOT_NAME} Business</h1>
 <p>Remember every customer, payment, delivery and task, without a new app for your staff to learn.
 <b>{biz.price_text}</b> for {biz.days} days covers up to <b>{biz.people} people</b>, you included.</p>

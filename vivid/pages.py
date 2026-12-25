@@ -9,6 +9,7 @@ from . import BOT_NAME, PRODUCT_NAME, chat_widget
 UPDATED = "25 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
 show_business = True   # VIVID Business is on sale: its page is in the menu
+show_calls = False     # reminders by phone call are switched on
 show_chat = False  # set by create_app when Kuu can answer
 
 
@@ -150,6 +151,9 @@ def _page(title: str, body: str) -> str:
 
 
 def privacy_page() -> str:
+    calls = (" If you choose a phone call, Google turns the reminder into speech and Arkesel rings your number and plays it. "
+             "We keep a record of each call and whether it was answered, not its sound. Anyone who picks up your phone will hear it."
+             if show_calls else "")
     return _page("Privacy policy", f"""
 <p>{BOT_NAME} is a WhatsApp reminder assistant. This page explains what we collect, why, and how you can delete it.</p>
 
@@ -190,7 +194,7 @@ we count questions per internet address, in memory only, for up to a day. Please
 
 <h2>How we use it</h2>
 <p>Only to run the reminder service: understand your reminder, send it to you on time on WhatsApp
-(or by SMS if WhatsApp can't reach your phone), and manage your subscription. We do not sell your data
+(or by SMS if you choose it or WhatsApp can't reach your phone{", or by phone call if you choose that" if show_calls else ""}), and manage your subscription. We do not sell your data
 or use it for advertising.</p>
 
 <h2>Services that process your data for us</h2>
@@ -202,7 +206,7 @@ or use it for advertising.</p>
   <li><b>OpenAI</b> turns the voice notes and recordings you send into text, so {BOT_NAME} can tell whether you want
       a reminder or a note, and for the Premium transcriber.</li>
   <li><b>GhanaNLP (Khaya)</b> does the same when you speak Twi.</li>
-  <li><b>Arkesel</b> receives your number and the reminder text to send an SMS when WhatsApp can't reach your phone.</li>
+  <li><b>Arkesel</b> receives your number and the reminder text to send an SMS when you choose one or WhatsApp can't reach your phone.{calls}</li>
   <li><b>Paystack</b> processes subscription payments.</li>
   <li><b>Render</b> hosts the {BOT_NAME} server and its storage.</li>
 </ul>

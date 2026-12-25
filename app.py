@@ -17,6 +17,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from vivid import BOT_NAME, pages, site
 from vivid.ai import ReminderAI
 from vivid.bot import VividBot
+from vivid.calls import ArkeselVoice, Speaker
 from vivid.config import Settings
 from vivid.db import Database
 from vivid.kuu import MAX_QUESTION, Kuu, KuuBusy
@@ -71,6 +72,11 @@ def build_bot(settings: Settings) -> VividBot:
         transcriber=Transcriber(settings.asr_url, settings.asr_key),
         payments=Paystack(settings.paystack_secret, callback, settings.paystack_ng_secret),
         sms=ArkeselSMS(settings.arkesel_api_key, settings.sms_sender),
+        voice=ArkeselVoice(settings.arkesel_api_key, settings.call_voice_id,
+                           f"{settings.public_base_url.rstrip('/')}/arkesel/call/{settings.call_report_token}"
+                           if settings.public_base_url else "") if settings.calls_on else None,
+        speaker=Speaker(settings.google_tts_key, settings.google_tts_voice),
+        call_countries=settings.call_countries,
         plans=settings.plans,
         naira_plans=settings.naira_plans,
         premium_enabled=settings.premium_enabled,
@@ -129,6 +135,7 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     kuu = kuu or build_kuu(settings)
     pages.show_chat = kuu is not None
     pages.show_business = settings.business_enabled
+    pages.show_calls = settings.calls_on
 
     def valid_meta_signature(payload: bytes) -> bool:
         header = request.headers.get("X-Hub-Signature-256", "")
@@ -271,6 +278,16 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
             reference = data.get("reference", "")
             if bot.confirm_payment(reference, data):
                 log.info("Subscription activated for payment %s", reference)
+        return jsonify(status="ok"), 200
+
+    @app.route("/arkesel/call/<token>", methods=["GET", "POST"])
+    def call_report(token: str):
+        """Arkesel says how a reminder call went: ?campaign_id=...&recipient=...&status=ANSWERED"""
+        if not settings.calls_on or not hmac.compare_digest(token.encode(), settings.call_report_token.encode()):
+            abort(404)
+        data = request.get_json(silent=True)
+        data = {**(data if isinstance(data, dict) else {}), **request.values.to_dict()}
+        bot.alerts.report(str(data.get("campaign_id") or ""), str(data.get("status") or ""))
         return jsonify(status="ok"), 200
 
     # Public pages Meta requires before the app can be published.

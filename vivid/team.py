@@ -102,7 +102,8 @@ class Team:
             "📞 Customer callbacks\n💵 Payments owed to you\n🚚 Deliveries and 📦 orders\n"
             "📋 Projects on a board: To do, Doing, Done\n"
             "✅ Staff tasks: you hear when each one is done\n"
-            "📢 Reminders to one person, the whole team or your WhatsApp groups\n\n"
+            "📢 Reminders to one person, the whole team or your WhatsApp groups\n"
+            + (f"📞 Reminders by phone call: {plan.calls} every 30 days\n" if plan.calls else "") + "\n"
             f"Everyone also gets {BOT_NAME} Personal Standard on their own WhatsApp.",
             [("buy:business", "🏢 Get Business")])
 

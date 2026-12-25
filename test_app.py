@@ -233,7 +233,7 @@ def test_typed_reminder_is_rewritten_and_delivered(env):
     # Set: one bubble with the month calendar on top, the details, and a Cancel button.
     kind, _, text, buttons, calendar = wa.sent[-1]
     assert kind == "buttons" and "Reminder #1 set" in text and "call mom" in text
-    assert buttons == [("cancel:1", "🗑️ Cancel")] and calendar == "uploaded-image-1"
+    assert buttons == [("cancel:1", "🗑️ Cancel"), ("al:sms:1", "📱 SMS too")] and calendar == "uploaded-image-1"
     [reminder] = bot.db.pending_reminders(PHONE)
     assert reminder["vivid_kind"] == "text"
 
@@ -2772,3 +2772,204 @@ def test_a_spoken_task_goes_on_the_board(env):
     bot.english_asr = type("ASR", (), {"enabled": True, "transcribe": lambda self, *a: "Add task, sweep the shop"})()
     webhook(client, voice_msg())
     assert bot.db.card_by_number(PHONE, 1)["title"] == "sweep the shop"
+
+
+class FakeVoice:
+    enabled = True
+
+    def __init__(self):
+        self.calls = []
+
+    def call(self, phone, mp3):
+        self.calls.append((phone, mp3.decode()))
+        return f"C{len(self.calls)}"
+
+
+class FakeSpeaker:
+    enabled = True
+
+    def speak(self, text):
+        return text.encode()
+
+
+def with_calls(bot, premium=30, business=100):
+    from vivid.plans import build_plans
+    bot.plans = build_plans(3000, 7000, 30, 30, premium_calls=premium, business_calls=business)
+    bot.alerts.voice, bot.alerts.speaker = FakeVoice(), FakeSpeaker()
+    return bot.alerts.voice
+
+
+def test_call_reminder_rings_and_tries_once_more(env):
+    client, bot, wa = env
+    voice = with_calls(bot)
+    bot.extend_subscription(PHONE, plan="premium")
+    create_reminder(client)
+    set_msg = wa.sent[-1]
+    rid = bot.db.pending_reminders(PHONE)[0]["id"]
+    assert set_msg[3] == [(f"cancel:{rid}", "🗑️ Cancel"), (f"al:call:{rid}", "📞 Call me too"), (f"al:sms:{rid}", "📱 SMS too")]
+    webhook(client, tap(f"al:call:{rid}"))
+    assert "I'll call you at that time" in wa.last_text() and "30 of 30 calls left" in wa.last_text()
+    make_due(bot)
+    bot.tick()
+    phone, words = voice.calls[0]
+    assert phone == PHONE and "This is VIVID" in words and "taken her medication" in words and wa.sms.sent == []
+    assert "medication" in wa.last_text()                         # and the WhatsApp message, with Done
+    bot.tick()
+    bot.alerts.report("C1", "NO ANSWER")
+    bot.tick()
+    assert len(voice.calls) == 1                                  # not again straight away
+    bot.db._exec("UPDATE calls SET created_at = ?", (iso(utcnow() - timedelta(minutes=4)),))
+    bot.tick()
+    assert len(voice.calls) == 2
+    bot.alerts.report("C2", "BUSY")
+    bot.db._exec("UPDATE calls SET created_at = ?", (iso(utcnow() - timedelta(minutes=4)),))
+    bot.tick()
+    assert len(voice.calls) == 2 and bot.alerts.left(PHONE) == 30      # twice at most; unanswered calls are free
+    webhook(client, tap(f"snooze:10:{rid}"))
+    make_due(bot)
+    bot.tick()
+    assert len(voice.calls) == 3
+    bot.alerts.report("C3", "ANSWERED")
+    assert bot.alerts.left(PHONE) == 29
+
+
+def test_calls_are_for_premium_and_business_only(env):
+    client, bot, wa = env
+    voice = with_calls(bot)
+    bot.extend_subscription(PHONE)                                # Standard
+    create_reminder(client)
+    rid = bot.db.pending_reminders(PHONE)[0]["id"]
+    assert [b[0] for b in wa.sent[-1][3]] == [f"cancel:{rid}", f"al:sms:{rid}"]
+    webhook(client, tap(f"al:call:{rid}"))
+    assert "Calls are part of VIVID Business and VIVID Personal Premium" in wa.last_text()
+    webhook(client, text_msg("calls on"))
+    assert "Calls are part of" in wa.last_text()
+    bot.db._exec("UPDATE reminders SET alert = 'call'")           # even if it was chosen on a plan that ended
+    make_due(bot)
+    bot.tick()
+    assert voice.calls == []
+    webhook(client, tap("al:call:99999"))
+    assert "no longer upcoming" in wa.last_text()
+
+
+def test_sms_choice_texts_at_the_time(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE)
+    webhook(client, text_msg("alerts"))
+    assert [b[0] for b in wa.sent[-1][3]] == ["al:whatsapp", "al:sms"]        # calls aren't switched on here
+    webhook(client, tap("al:sms"))
+    assert "SMS is on" in wa.last_text()
+    create_reminder(client)
+    assert "I'll text you too" in wa.last_text()
+    make_due(bot)
+    bot.tick()
+    bot.tick()
+    assert len(wa.sms.sent) == 1 and "medication" in wa.sms.sent[0][1]
+    webhook(client, text_msg("sms off"))
+    assert bot.db.get_user(PHONE)["alert"] is None
+    webhook(client, text_msg("calls on"))
+    assert "Calls are on" not in wa.last_text()
+
+
+def test_team_calls_come_from_the_owners_and_calls_off_wins(env):
+    client, bot, wa = business(env)
+    voice = with_calls(bot, business=2)
+    webhook(client, text_msg("remind Ama by phone call to open the shop, remind at 6pm"))
+    r = bot.db.pending_reminders(AMA)[0]
+    assert r["alert"] == "call" and "I'll call them too" in wa.last_text()
+    make_due(bot)
+    bot.tick()
+    assert voice.calls[0][0] == AMA and "Ama asked me to remind you" in voice.calls[0][1]
+    assert bot.alerts.left(PHONE) == 1 and bot.alerts.left(AMA) == 1          # one pool for the team
+    webhook(client, as_ama(text_msg("calls on")))
+    assert "1 of 2 calls left" in wa.last_text()
+    webhook(client, as_ama(text_msg("calls off")))
+    webhook(client, text_msg("remind Ama by call to close the shop, remind at 6pm"))
+    assert bot.db.pending_reminders(AMA)[0]["alert"] is None
+    assert not any(b[0].startswith("al:call") for b in wa.sent[-1][3])
+    webhook(client, as_ama(text_msg("calls on")))
+    for i in range(2):
+        bot.db.add_reminder(phone=AMA, task=f"job {i}", vivid_kind="text", vivid_text=None, reminder_text="Time to work.",
+                            due_at=iso(utcnow() - timedelta(seconds=1)))
+        bot.tick()
+    assert len(voice.calls) == 2 and any("All 2 calls" in str(m[2]) for m in wa.sent)
+    webhook(client, text_msg("delete my data"))
+    webhook(client, text_msg("DELETE ALL"))
+    assert bot.db._exec("SELECT COUNT(*) FROM calls").fetchone()[0] == 0
+
+
+def test_saying_call_me_and_who_gets_no_call(env):
+    client, bot, wa = env
+    voice = with_calls(bot)
+    bot.extend_subscription(PHONE, plan="premium")
+    due = (bot.now_local() + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+    bot.ai.understand = lambda text, now, voice=False: Understanding(
+        intent="reminder", title="Pray", task="pray", who="", due_local=due, language="en", alert="call")
+    webhook(client, text_msg("call me at 5am to pray"))
+    webhook(client, text_msg("morning devotion"))
+    r = bot.db.pending_reminders(PHONE)[0]
+    assert r["alert"] == "call" and "I'll call you too" in wa.last_text()
+    bot.db._exec("UPDATE reminders SET fired_at = ?, status = 'sent'", (iso(utcnow() - timedelta(hours=1)),))
+    bot.alerts.run()
+    assert voice.calls == []                                      # an hour late (a restart): don't ring
+    bot.extend_subscription(NAIJA, plan="premium")
+    assert not bot.alerts.can_call(NAIJA, NAIJA)
+    words = bot.alerts.words
+    assert "open WhatsApp to read it" in words({"reminder_text": "Bere aso sɛ wofrɛ maame."})
+    said = words({"reminder_text": "👋 *Kofi* asked: call Ama\n📞 Call: +233241234567\n💬 WhatsApp: https://wa.me/233241234567"})
+    assert "Kofi asked: call Ama." in said and "http" not in said and "233" not in said and "👋" not in said
+
+
+def test_arkesel_and_speech_requests(monkeypatch):
+    from types import SimpleNamespace as N
+    from vivid import calls
+    sent = []
+    reply = {"status": "success", "data": {"campaign_id": "C5f"}}
+    monkeypatch.setattr(calls.requests, "post", lambda url, **k: sent.append((url, k)) or N(
+        status_code=200, text="", json=lambda: {**reply, "audioContent": "bXAz"}))
+    voice = calls.ArkeselVoice("key", "0540000000", "https://x.example/arkesel/call/t")
+    assert voice.call(PHONE, b"mp3") == "C5f"
+    url, k = sent[-1]
+    assert url.endswith("/api/v2/sms/voice/send") and k["headers"] == {"api-key": "key"} and "voice_file" in k["files"]
+    assert k["data"] == {"recipients[]": [PHONE], "retry": "false", "voice_id": "0540000000",
+                         "callback_url": "https://x.example/arkesel/call/t"}
+    reply = {"status": "error", "message": "Insufficient balance"}
+    assert voice.call(PHONE, b"mp3") is None
+    assert calls.Speaker("g").speak("Hello") == b"mp3"
+    url, k = sent[-1]
+    assert url.startswith("https://texttospeech.googleapis.com") and k["headers"] == {"x-goog-api-key": "g"}
+    assert k["json"]["input"] == {"text": "Hello"} and k["json"]["voice"]["languageCode"] == "en-GB"
+    monkeypatch.setattr(calls.requests, "post", lambda url, **k: sent.append((url, k)) or N(
+        status_code=400 if "name" in k["json"]["voice"] else 200, text="", json=lambda: {"audioContent": "bXAz"}))
+    assert calls.Speaker("g", "en-GB-Old-Z").speak("Hello") == b"mp3"        # a retired voice: Google picks one
+
+
+def test_calls_are_hidden_until_switched_on(env, tmp_path, monkeypatch):
+    from vivid import kuu, pages
+    _, bot, _ = env
+    for name in ("CALLS_ENABLED", "ARKESEL_API_KEY", "GOOGLE_TTS_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    base = dict(run_scheduler=False, database_path=str(tmp_path / "x.db"), arkesel_api_key="ark", google_tts_key="g")
+    off, on = Settings(**base), Settings(**base, calls_enabled=True)
+    assert not Settings(**{**base, "arkesel_api_key": ""}, calls_enabled=True).calls_on
+    try:
+        for s, shown in ((off, False), (on, True)):
+            c = create_app(s, bot=bot, run_async=False).test_client()
+            for path in ("/personal", "/business", "/pricing", "/privacy"):
+                assert ("phone call" in c.get(path).get_data(as_text=True)) is shown, path
+            assert ("Phone call reminders" in kuu.facts(s.plans, False, 7)) is shown
+        voice = with_calls(bot)
+        bot.db.add_call(1, PHONE, "C9", "SUBMITTED")
+        assert c.get("/arkesel/call/wrong?campaign_id=C9&status=BUSY").status_code == 404
+        assert c.get(f"/arkesel/call/{on.call_report_token}?campaign_id=C9&recipient=1&status=NO%20ANSWER").status_code == 200
+        assert bot.db.last_call(1)["status"] == "NO ANSWER"
+    finally:
+        pages.show_calls = False
+
+
+def test_customer_number_is_ready_to_tap(env):
+    client, bot, wa = business(env)
+    webhook(client, tap("gh:biz_callback"))
+    webhook(client, text_msg("Mr Mensah 0244556677 about his invoice, 5pm"))
+    text = bot.db.pending_reminders(PHONE)[0]["reminder_text"]
+    assert "📞 Call: +233244556677" in text and "https://wa.me/233244556677" in text

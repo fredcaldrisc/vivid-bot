@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from . import BOT_NAME, PRODUCT_NAME
 from .ai import AIError, ReminderAI
+from .calls import Alerts
 from .calendar_card import render_calendar
 from .dates import DayRange, parse_notes_date
 from .presets import BY_KEY as PRESETS_BY_KEY, MENU_WORDS as PRESET_MENU_WORDS, presets_for
@@ -191,6 +192,9 @@ class VividBot:
         whatsapp_groups: bool = False,
         group_template: str = "",
         sms_countries: tuple = ("233",),
+        voice=None,
+        speaker=None,
+        call_countries: tuple = ("233",),
     ):
         self.db = db
         self.wa = whatsapp
@@ -199,6 +203,7 @@ class VividBot:
         self.payments = payments
         self.renewals = Renewals(self, auto_renew)
         self.team = Team(self)      # VIVID Business
+        self.alerts = Alerts(self, voice, speaker, call_countries)     # WhatsApp, + SMS or + a phone call
         self.sms = sms or ArkeselSMS("")
         self.home_tz = ZoneInfo(tz)
         self.sms_countries = tuple(sms_countries)
@@ -439,7 +444,7 @@ class VividBot:
             self._download_transcript(phone, int(match.group(2)), fmt)
             return
 
-        if self.team.handle(phone, user, text, command):
+        if self.team.handle(phone, user, text, command) or (user["state"] == "idle" and self.alerts.handle(phone, command)):
             return
 
         if self.on_trial(user):
@@ -634,6 +639,11 @@ class VividBot:
 
     def _handle_button(self, phone: str, button_id: str, tapped_message: str | None = None) -> None:
         action, _, raw_id = button_id.partition(":")
+        if action == "al":  # how to be reminded: "al:call:12" (one reminder) / "al:call" (always)
+            user = self.db.get_user(phone)
+            if user and self.is_subscribed(user):
+                self.alerts.button(phone, raw_id)
+            return
         if action == "bd":  # project boards (VIVID Business)
             self.team.board.button(phone, raw_id)
             return
@@ -1251,7 +1261,7 @@ class VividBot:
         draft = {
             "task": result.task, "who": result.who, "casual_text": text,
             "casual_kind": msg["type"], "language": result.language,
-            "repeat": None if result.repeat == "none" else result.repeat,
+            "repeat": None if result.repeat == "none" else result.repeat, "alert": result.alert,
         }
         due = self._to_utc(result.due_local)
         if due is None:
@@ -1285,6 +1295,8 @@ class VividBot:
             draft["who"] = result.who
         if result.repeat != "none":
             draft["repeat"] = result.repeat
+        if result.alert:
+            draft["alert"] = result.alert
         if draft.get("preset"):
             if due <= utcnow() + timedelta(seconds=30):
                 self.db.set_state(phone, "awaiting_time", draft)
@@ -1359,6 +1371,7 @@ class VividBot:
             audio_mime=audio_mime,
             due_at=iso(due),
             repeat=draft.get("repeat"),
+            alert=self.alerts.allowed(draft.get("alert"), phone, phone),
         )
         voice = "\n🎙️ Your voice note plays then" if vivid_kind == "voice" else ""
         self._confirm_set(phone, reminder_id, task, due, draft.get("repeat"), voice, calendar_job.result())
@@ -1370,10 +1383,11 @@ class VividBot:
         again = f"\n🔁 {REPEAT_LABELS[repeat]}" if repeat in REPEAT_LABELS else ""
         if calendar_id is None:
             calendar_id = self._calendar_media(when, task, "REMINDER")
+        how, choices = self.alerts.offer(reminder_id, phone)
         self.wa.send_buttons(
             phone,
-            f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{again}{extra}",
-            [(f"cancel:{reminder_id}", "🗑️ Cancel")],
+            f"✅ *Reminder #{reminder_id} set*\n📝 {task}\n🕐 {fmt_time(when)}{again}{extra}{how}",
+            [(f"cancel:{reminder_id}", "🗑️ Cancel"), *choices],
             image_id=calendar_id,
         )
 
@@ -1385,6 +1399,8 @@ class VividBot:
         message = p.message.replace("{who}", who or p.someone)
         if p.someone != "them" and len((draft.get("details") or "").split()) > 3:
             message += f"\n📝 {draft['details'].strip()[:500]}"      # what's owed, which order, where to...
+        if p.topic and (found := find_phone(draft.get("details") or "")):   # one tap to reach the customer
+            message += f"\n📞 Call: +{found[0]}\n💬 WhatsApp: https://wa.me/{found[0]}"
         if p.wish:
             try:
                 wish = self.ai.wish(p.wish if self.country is GHANA else f"{p.wish} (in Nigeria)", who)
@@ -1395,7 +1411,8 @@ class VividBot:
         repeat = draft.get("repeat") or p.repeat
         reminder_id = self.db.add_reminder(phone=phone, task=task, who=who or None, vivid_kind="text",
                                            vivid_text=None, reminder_text=message, due_at=iso(due), repeat=repeat,
-                                           topic=p.topic or None)
+                                           topic=p.topic or None,
+                                           alert=self.alerts.allowed(draft.get("alert"), phone, phone))
         self._confirm_set(phone, reminder_id, task, due, repeat)
 
     def _calendar_media(self, when: datetime, task: str, label: str = "") -> str | None:
@@ -1412,6 +1429,10 @@ class VividBot:
         """One scheduler pass: fire due reminders, repeat unanswered ones (nudge), send SMS
         backups for undelivered ones, and mark old ones Missed."""
         fired = self.fire_due()
+        try:
+            self.alerts.run()
+        except Exception:
+            log.exception("SMS and call alerts failed")
         self.send_nudges()
         self.send_sms_fallbacks()
         self.db.sweep_missed(utcnow() - self.missed_after)
@@ -1476,7 +1497,7 @@ class VividBot:
         if nxt is None:
             return
         keep = ("phone", "task", "who", "casual_text", "vivid_kind", "vivid_text", "reminder_text", "audio_path",
-                "audio_mime", "repeat", "from_phone", "group_id", "share_group", "topic")
+                "audio_mime", "repeat", "from_phone", "group_id", "share_group", "topic", "alert")
         self.db.add_reminder(**{k: r.get(k) for k in keep}, due_at=iso(nxt))
 
     def _deliver(self, r: dict, again: bool = False) -> str | None:
@@ -1690,7 +1711,8 @@ class VividBot:
         more = f" for {pre.days - std.days} more days" if pre.days > std.days else ""
         sms = f" + {pre.sms_text} when WhatsApp can't reach you" if self._sms_offered else ""
         heard = "English and Twi recordings" if self.country.twi else "recordings"
-        return f"Everything in {std.name}{more}{sms} + 🎙️ Transcriber ({heard} to text, PDF and Word)"
+        return (f"Everything in {std.name}{more}{sms} + 🎙️ Transcriber ({heard} to text, PDF and Word)"
+                + (f" + 📞 reminders by phone call ({pre.calls} every 30 days)" if pre.calls and self.country is GHANA else ""))
 
     @property
     def _sms_offered(self) -> bool:
@@ -1890,6 +1912,7 @@ class VividBot:
         if found := find_phone(who):
             number, start, end = found
             who = (who[:start] + who[end:]).strip()
+        who, wanted = self.alerts.split(who)
         label = re.sub(r"^(?:the|my|our)\s+", "", who.strip(), flags=re.I).strip() or (number or "")
         group = None if number else self.db.group_invite(phone, label)
         # "remind Choir group to ...": one of their own WhatsApp groups, which VIVID isn't in.
@@ -1926,6 +1949,7 @@ class VividBot:
             self.say(phone, "⏳ That time has passed. Send a future time.")
             return True
         task = result.task or rest
+        wanted = wanted or result.alert
         repeat = None if result.repeat == "none" else result.repeat
         sender = self._first_name(user)
         message = f"👋 {sender} asked me to remind you: {task}."
@@ -1935,7 +1959,8 @@ class VividBot:
         def add(member: str, status: str = "pending", code: str | None = None) -> int:
             return self.db.add_reminder(phone=member, task=task, vivid_kind="text", vivid_text=None,
                                         reminder_text=message, due_at=iso(due), repeat=repeat, from_phone=phone,
-                                        status=status, invite_code=code)
+                                        status=status, invite_code=code,
+                                        alert=self.alerts.allowed(wanted, member, phone))
 
         if own_group or (group and group.get("wa_group_id")):
             name = own_group or group["label"]
@@ -1968,8 +1993,9 @@ class VividBot:
             return True
         if known:
             rid = add(known["member"])
-            self.wa.send_buttons(phone, f"✅ I'll remind *{known['label']}*\n📝 {task}\n🕐 {when}{again}",
-                                 [(f"cancel:{rid}", "🗑️ Cancel")])
+            how, choices = self.alerts.offer(rid, phone)
+            self.wa.send_buttons(phone, f"✅ I'll remind *{known['label']}*\n📝 {task}\n🕐 {when}{again}{how}",
+                                 [(f"cancel:{rid}", "🗑️ Cancel"), *choices])
             return True
         # Someone new: they say yes once, by sending the code from a link you forward.
         code = self._new_code()
@@ -2457,6 +2483,8 @@ class VividBot:
             + f"👥 *Others:* _remind {self.country.example} to pay rent Friday 6pm_.\n"
             + "📢 *Your WhatsApp groups:* _remind Choir group to rehearse Saturday 4pm_, then post it with one tap.\n"
             + self.team.help_line(phone)
+            + ("🔔 *alerts*: choose WhatsApp only, add an SMS" + (" or a phone call" if self.alerts.live else "") + ".\n"
+               if self.alerts.can_sms(phone) or self.alerts.live else "")
             + "🌅 *morning brief*: your day at 6am with a Bible verse or motivation.\n"
             + "🎁 *invite* friends for free days · *gift " + self.country.example.split()[1] + "* to buy VIVID for someone.\n"
             + ("🎨 *Themes:* send *themes*: Kente, pastel, dark, or your university's colours (KNUST, UG, UCC, "

@@ -105,6 +105,11 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
                      "tasks; only the owner or whoever made something can delete it. There are no file attachments, custom lists or "
                      "timeline charts, and it doesn't connect to other project apps.")
         lines += [f"- {biz.title}, {t.split(' ', 1)[1]}: {x}" for t, x in site.BUSINESS_FEATURES]
+    if calls := site.calls_feature(plans):
+        lines.append(f"- {calls[0].split(' ', 1)[1]}: {calls[1]} Standard and the free trial don't include calls. Send \"alerts\" to "
+                     "choose for every reminder, tap \"Call me too\" under one reminder, or say \"call me at 5am to pray\". \"calls off\" "
+                     f"stops all calls. A call can't be heard if the phone is off or silent. {BOT_NAME} calls the person being "
+                     "reminded; it never calls a business's customers.")
     if trial_days > 0:
         lines.append(f"- Free trial: {trial_days} days, once per WhatsApp number, no payment or card needed. "
                      f"It starts when someone first messages {BOT_NAME} on WhatsApp.")

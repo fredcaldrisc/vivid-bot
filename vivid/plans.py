@@ -31,6 +31,7 @@ class Plan:
     days: int
     sms_backups: int | None  # SMS sent per reminder when WhatsApp can't reach the phone (None = no limit)
     currency: str = "GHS"    # "NGN": price_pesewas is in kobo
+    calls: int = 0           # answered phone calls per 30 days (0: no call reminders)
     people: int = 1          # how many people one payment covers, the payer included
 
     @property
@@ -66,6 +67,8 @@ class Plan:
                 "Projects on a board (To do, Doing, Done), with who, when, checklists and comments",
                 "Staff tasks: you hear when each one is done, and see what was missed",
                 "Reminders to one person, the whole team, or your WhatsApp groups",
+                *([f"Reminders by phone call: {self.calls} answered calls for the team every 30 days (Ghana numbers)"]
+                  if self.calls else []),
                 "Add or remove staff at any time",
                 "Auto-renew by card if you want it, or pay each time (mobile money in Ghana)",
             ]
@@ -84,20 +87,23 @@ class Plan:
         if self.key == PREMIUM:
             items.append("Transcriber: voice notes and recordings to text, any Twi translated into English, as PDF or Word, "
                          "with study notes")
+            if self.calls:
+                items.append(f"Reminders by phone call: {self.calls} answered calls every 30 days (Ghana numbers)")
         return items
 
 
 def build_plans(standard_pesewas: int, premium_pesewas: int, standard_days: int, premium_days: int,
                 premium_sms: int | None = None, standard_sms: int | None = 5,
                 currency: str = "GHS", business_pesewas: int | None = 15000, business_days: int = 30,
-                business_people: int = 10) -> dict[str, Plan]:
+                business_people: int = 10, premium_calls: int = 0,
+                business_calls: int = 0) -> dict[str, Plan]:
     """`business_pesewas` None: VIVID Business isn't sold or mentioned."""
     plans = {
         STANDARD: Plan(STANDARD, "Standard", standard_pesewas, standard_days, standard_sms, currency),
-        PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms, currency),
+        PREMIUM: Plan(PREMIUM, "Premium", premium_pesewas, premium_days, premium_sms, currency, premium_calls),
     }
     if business_pesewas:
-        plans[BUSINESS] = Plan(BUSINESS, "Business", business_pesewas, business_days, standard_sms, currency,
+        plans[BUSINESS] = Plan(BUSINESS, "Business", business_pesewas, business_days, standard_sms, currency, business_calls,
                                max(2, business_people))
     return plans
 
