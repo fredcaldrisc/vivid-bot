@@ -51,6 +51,7 @@ from .sms import ArkeselSMS
 from .documents import transcript_docx, transcript_pdf
 from .speech import OpenAITranscriber, Transcriber
 from .stickynote import notes_pdf, render_sticky_note, render_sticky_note_pngs, sticky_note_pages, when_text
+from .week import WeekTable
 from .whatsapp import WhatsApp
 
 log = logging.getLogger(__name__)
@@ -197,6 +198,8 @@ class VividBot:
         voice=None,
         speaker=None,
         call_countries: tuple = ("233",),
+        base_url: str = "",
+        week_template: str = "",
     ):
         self.db = db
         self.wa = whatsapp
@@ -205,6 +208,7 @@ class VividBot:
         self.payments = payments
         self.renewals = Renewals(self, auto_renew)
         self.team = Team(self)      # VIVID Business
+        self.week = WeekTable(self, base_url, week_template)     # its week table and private page
         self.alerts = Alerts(self, voice, speaker, call_countries)     # WhatsApp, + SMS or + a phone call
         self.sms = sms or ArkeselSMS("")
         self.home_tz = ZoneInfo(tz)
@@ -651,6 +655,9 @@ class VividBot:
             user = self.db.get_user(phone)
             if user and self.is_subscribed(user):
                 self.alerts.button(phone, raw_id)
+            return
+        if action == "wk":  # the Business week table
+            self.week.handle(phone, "week")
             return
         if action == "bd":  # project boards (VIVID Business)
             self.team.board.button(phone, raw_id)
@@ -1456,6 +1463,10 @@ class VividBot:
             self.send_morning_briefs()
         except Exception:
             log.exception("Morning briefs failed")
+        try:
+            self.week.run()
+        except Exception:
+            log.exception("Morning week tables failed")
         return fired
 
     def fire_due(self) -> int:

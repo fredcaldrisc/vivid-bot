@@ -47,6 +47,9 @@ class FakeWhatsApp:
     def send_buttons(self, to, text, buttons, image_id=None):
         return self._record("buttons", to, text, buttons, image_id)
 
+    def send_link(self, to, text, button, url, image_id=None):
+        return self._record("link", to, text, url, image_id)
+
     def send_template(self, to, name, lang, params, button_payloads=()):
         return self._record("template", to, params[0], list(button_payloads))
 
@@ -3093,3 +3096,150 @@ def test_a_question_left_unanswered_for_hours_does_not_swallow_new_commands(env,
     webhook(client, text_msg("new project Annual audit"))
     assert ("Annual audit" in str(wa.sent[-1])) == dropped
     assert (bot.db.get_user(PHONE)["state"] == "idle") == dropped
+
+
+# ------------------------------------------------------------ VIVID Business: the week table
+def week_team(env):
+    """Business with an audit project: T1 for Ama in 2 days, T2 late, T3 without a date; and private reminders."""
+    client, bot, wa = business(env)
+    bot.week.base_url = "https://vivid.example"
+    project = bot.db.add_project(PHONE, "Annual audit", PHONE)
+    for title, person, days in (("Draft <budget>", AMA, 2), ("Send bank letters", PHONE, -1), ("Pick auditor", None, None)):
+        bot.db.add_card(PHONE, project_id=project, title=title, assignee=person, created_by=PHONE,
+                        due_at=iso(utcnow() + timedelta(days=days)) if days else None)
+    for phone, task in ((PHONE, "owner private dentist"), (AMA, "ama private clinic")):
+        bot.db.add_reminder(phone=phone, task=task, vivid_kind="text", vivid_text=None, reminder_text=task,
+                            due_at=iso(utcnow() + timedelta(days=1)))
+    return client, bot, wa
+
+
+def page_path(wa, to=PHONE):
+    return [m for m in wa.sent if m[0] == "link" and m[1] == to][-1][3].replace("https://vivid.example", "")
+
+
+def test_week_sends_a_picture_and_a_private_page(env):
+    client, bot, wa = week_team(env)
+    webhook(client, text_msg("week"))
+    sent = wa.sent[-1]
+    assert sent[0] == "link" and sent[4] == "uploaded-image-1" and "1 late" in sent[2]
+    r = client.get(page_path(wa))
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Annual audit" in html and "T2 Send bank letters" in html and "Pick auditor" in html
+    assert "Draft &lt;budget&gt;" in html and "<budget>" not in html
+    assert "0 of 3 tasks done" in html and html.count('<section class="day') == 7
+    assert r.headers["Cache-Control"] == "no-store" and r.headers["Referrer-Policy"] == "no-referrer"
+    assert "noindex" in r.headers["X-Robots-Tag"]
+
+
+def test_the_week_page_keeps_personal_reminders_private(env):
+    client, bot, wa = week_team(env)
+    webhook(client, text_msg("week"))
+    webhook(client, as_ama(text_msg("week")))
+    owner, ama = (client.get(page_path(wa, p)).get_data(as_text=True) for p in (PHONE, AMA))
+    assert "owner private dentist" in owner and "ama private clinic" not in owner
+    assert "ama private clinic" in ama and "owner private dentist" not in ama
+    assert "Annual audit" in ama and page_path(wa, AMA) != page_path(wa)
+
+
+def test_week_links_stop_working(env):
+    client, bot, wa = week_team(env)
+    webhook(client, text_msg("week"))
+    first = page_path(wa)
+    webhook(client, text_msg("week"))
+    assert page_path(wa) == first                                   # the same link while it lasts
+    webhook(client, text_msg("new page link"))
+    assert client.get(first).status_code == 404 and "/w/" in wa.last_text()
+    webhook(client, text_msg("week"))
+    good = page_path(wa)
+    assert client.get(good).status_code == 200
+    bot.db._exec("UPDATE users SET page_at = ?", (iso(utcnow() - timedelta(days=31)),))
+    assert client.get(good).status_code == 404
+    assert client.get("/w/nonsense").status_code == 404
+
+
+def test_leaving_the_team_closes_the_page(env):
+    client, bot, wa = week_team(env)
+    webhook(client, as_ama(text_msg("week")))
+    path = page_path(wa, AMA)
+    assert client.get(path).status_code == 200
+    bot.db.leave_team(PHONE, AMA)
+    assert client.get(path).status_code == 404
+
+
+def test_week_page_moves_between_weeks_and_survives_odd_dates(env):
+    client, bot, wa = week_team(env)
+    webhook(client, text_msg("last week"))
+    path = page_path(wa)
+    assert "?from=" in path and client.get(path).status_code == 200
+    base = path.split("?")[0]
+    for odd in ("9999-12-31", "0001-01-01", "x", "2026-02-30", ""):
+        assert client.get(base, query_string={"from": odd}).status_code == 200
+
+
+def test_repeating_reminders_show_on_every_day_they_come(env):
+    client, bot, wa = week_team(env)
+    bot.db.add_reminder(phone=PHONE, task="cash count", vivid_kind="text", vivid_text=None, reminder_text="x",
+                        due_at=iso(utcnow() + timedelta(minutes=1)), repeat="daily")
+    with bot._as(PHONE):
+        today = bot.now_local().date()
+        table = bot.week.table(PHONE, today + timedelta(days=1))
+    assert all(any(i.text == "cash count" for i in items) for items in table.days.values())
+
+
+@pytest.mark.parametrize("asked, expected", [
+    ("What did we do last week?", "link"), ("show me next week", "link"),
+    ("What happened with the audit?", "Annual audit"), ("how far is the annual audit", "Annual audit"),
+    ("Give Ama the audit file next week", None), ("Show the client the audit on Friday", None),
+    ("What happened with the harvest?", None), ("show my notes on the audit", None)], ids=range(8))
+def test_plain_questions_bring_work_back(env, asked, expected):
+    client, bot, wa = week_team(env)
+    wa.send_list = lambda to, text, button, rows, section="": wa._record("list", to, text, rows)
+    before = len(wa.sent)
+    answered = bot.week.ask(PHONE, asked)
+    assert answered == bool(expected)
+    if expected == "link":
+        assert wa.sent[-1][0] == "link"
+    elif expected:
+        assert expected in wa.sent[-1][2]
+    else:
+        assert len(wa.sent) == before
+
+
+def test_the_week_comes_each_morning_once_unless_switched_off(env):
+    client, bot, wa = week_team(env)
+    webhook(client, as_ama(text_msg("week off")))
+    local = bot.now_local
+    bot.now_local = lambda: local().replace(hour=7)
+    wa.sent.clear()
+    assert bot.week.run() == 1 and bot.week.run() == 0
+    assert [m[1] for m in wa.sent] == [PHONE] and "Good morning" in wa.sent[0][2]
+    # Not in the last 24 hours: only an approved template may go out, and its button brings the table.
+    bot.db._exec("UPDATE users SET week_date = NULL, last_inbound_at = ?", (iso(utcnow() - timedelta(days=2)),))
+    assert bot.week.run() == 0
+    bot.week.template = "vivid_week"
+    assert bot.week.run() == 1 and wa.sent[-1][0] == "template" and wa.sent[-1][3] == ["wk:show"]
+    bot.now_local = lambda: local().replace(hour=12)
+    bot.db._exec("UPDATE users SET week_date = NULL")
+    assert bot.week.run() == 0
+    webhook(client, button_msg("wk:show"))
+    assert wa.sent[-1][0] == "link"
+
+
+def test_the_week_table_is_only_for_business(env):
+    client, bot, wa = env
+    bot.extend_subscription(PHONE, plan="standard")
+    bot.week.base_url = "https://vivid.example"
+    webhook(client, text_msg("week"))
+    webhook(client, button_msg("wk:show"))
+    assert not [m for m in wa.sent if m[0] == "link"]
+
+
+def test_send_link_is_the_shape_whatsapp_expects(monkeypatch):
+    from vivid.whatsapp import WhatsApp
+
+    sent = {}
+    monkeypatch.setattr(WhatsApp, "_send", lambda self, payload: sent.update(payload))
+    WhatsApp("t", "1").send_link("233", "hello", "Open the full table", "https://x/w/1", image_id="9")
+    body = sent["interactive"]
+    assert body["type"] == "cta_url" and body["header"] == {"type": "image", "image": {"id": "9"}}
+    assert body["action"] == {"name": "cta_url", "parameters": {"display_text": "Open the full table", "url": "https://x/w/1"}}

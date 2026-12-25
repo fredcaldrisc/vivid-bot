@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from vivid import BOT_NAME, pages, site
+from vivid import BOT_NAME, pages, site, week
 from vivid.ai import ReminderAI
 from vivid.bot import VividBot
 from vivid.calls import ArkeselVoice, Speaker
@@ -84,6 +84,8 @@ def build_bot(settings: Settings) -> VividBot:
         trial_days=settings.trial_days,
         referral_days=settings.referral_days,
         morning_template=settings.morning_template,
+        base_url=settings.public_base_url,
+        week_template=settings.week_template,
         english_asr=OpenAITranscriber(settings.openai_api_key, settings.openai_transcribe_model),
         sms_schedule_minutes=settings.sms_schedule_minutes,
         sms_every_minutes=settings.sms_every_minutes,
@@ -289,6 +291,16 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
         data = {**(data if isinstance(data, dict) else {}), **request.values.to_dict()}
         bot.alerts.report(str(data.get("campaign_id") or ""), str(data.get("status") or ""))
         return jsonify(status="ok"), 200
+
+    @app.get("/w/<token>")
+    def week_page(token: str):
+        """Someone's private VIVID Business week table."""
+        page = bot.week.page(token, request.args.get("from", ""))
+        return app.response_class(page or week.closed_page(), status=200 if page else 404, mimetype="text/html", headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; "
+                                       "form-action 'none'; frame-ancestors 'none'"})
 
     # Public pages Meta requires before the app can be published.
     @app.get("/privacy")

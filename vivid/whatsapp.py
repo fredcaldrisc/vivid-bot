@@ -86,6 +86,14 @@ class WhatsApp:
             interactive["header"] = {"type": "image", "image": {"id": image_id}}
         return self._send({"to": to, "type": "interactive", "interactive": interactive})
 
+    def send_link(self, to: str, text: str, button: str, url: str, image_id: str | None = None) -> str | None:
+        """A message whose button opens a web page."""
+        interactive = {"type": "cta_url", "body": {"text": text[:1024]},
+                       "action": {"name": "cta_url", "parameters": {"display_text": button[:20], "url": url}}}
+        if image_id:
+            interactive["header"] = {"type": "image", "image": {"id": image_id}}
+        return self._send({"to": to, "type": "interactive", "interactive": interactive})
+
     def send_list(self, to: str, text: str, button: str, rows: list[tuple[str, str, str]],
                   section: str = "Reminders") -> str | None:
         """A list menu (up to 10 rows of (id, title max 24, description max 72)) behind one button."""

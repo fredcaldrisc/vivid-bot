@@ -84,13 +84,14 @@ class Team:
         if BUSINESS not in self.bot.plans:
             return ""
         if self.runs(self.db.get_user(phone)) or self.boss_of(phone):
-            return ("🏢 *Business:* send *business* for callbacks, payments owed, deliveries, orders and your team, "
+            return ("🏢 *Business:* send *week* for your week in one table, *business* for callbacks, payments owed, deliveries, orders and your team, "
                     "or *projects* for your team's boards.\n")
         return f"🏢 *Lead a team at work?* Send *business* to see {BOT_NAME} Business.\n"
 
     def first_steps(self) -> str:
         return (f"👥 Add your staff: *add staff {self.bot.country.example}* (up to {self.seats() - 1} people)\n"
                 "📋 Start a project: _new project Shop opening_\n"
+                "📅 See your week in one table: *week*\n"
                 "🧰 Send *business* for callbacks, payments owed, deliveries and orders.")
 
     def describe(self, phone: str) -> None:
@@ -113,8 +114,9 @@ class Team:
         extra = "\n👥 *team* · *tasks* · *add staff*" if runs else ""
         self.bot.wa.send_list(
             phone, "🏢 *Business tools*: pick one to add it.\n\nTo see what's open, send:\n"
-                   f"*callbacks* · *payments* · *deliveries* · *orders*\n📋 *projects* · *my tasks* · *progress*{extra}", "Add one",
-            [("bd:projects", "📋 Projects and boards", "Plan work, share tasks, see what's done")]
+                   f"*callbacks* · *payments* · *deliveries* · *orders*\n📅 *week* · 📋 *projects* · *my tasks* · *progress*{extra}", "Add one",
+            [("wk:show", "📅 The week in one table", "Projects, tasks and reminders by date")]
+            + [("bd:projects", "📋 Projects and boards", "Plan work, share tasks, see what's done")]
             + [(f"gh:{p.key}", p.title, p.description) for p in BUSINESS_PRESETS])
 
     # ---- commands ----
@@ -136,11 +138,13 @@ class Team:
         if topic in TOPICS and (runs or boss):
             self._open_items(phone, topic)
             return True
+        if self.bot.week.handle(phone, command):
+            return True
         if command in PROJECT_WORDS | MINE_WORDS | PROGRESS_WORDS and self.board.handle(phone, text, command):
             return True
         if user.get("state") != "idle":      # they may be answering a question
             return False
-        if self.board.handle(phone, text, command):
+        if self.board.handle(phone, text, command) or self.bot.week.ask(phone, text):
             return True
         add, remove = ADD_RE.match(text), REMOVE_RE.match(text)
         if not (add or remove or command in TEAM_WORDS or command in TASK_WORDS):

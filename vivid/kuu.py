@@ -104,13 +104,19 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
                      "whole institution. Staff need no new app, registration or password.")
         lines.append(f"- Asana or Trello: for boards, assigned tasks, due dates, checklists and comments, {biz.title} does that inside "
                      f"WhatsApp. {BOT_NAME} is separate from those companies.")
-        lines.append(f"- {biz.title} projects, all inside WhatsApp (there is no separate board website or app): \"new project "
+        lines.append(f"- {biz.title} projects are run from WhatsApp (there is no separate app): \"new project "
                      "Shop opening\" makes one; \"add task buy paint to Shop opening for Ama by Friday 5pm\" adds a task and gives "
                      "it a number such as T4; \"projects\" lists the boards and \"board Shop opening\" shows one. Then \"T4 doing\", "
                      "\"T4 done\", \"T4 for Kofi\", \"T4 due Monday 9am\", \"T4 check buy nails, buy brushes\" (a checklist), \"T4 tick 1\", "
                      "\"T4 comment ...\", \"T4 urgent\" and \"T4 delete\". Everyone in the team sees every project and can add and move "
                      "tasks; only the owner or whoever made something can delete it. There are no file attachments, custom lists or "
                      "timeline charts, and it doesn't connect to other project apps.")
+        lines.append(f"- {biz.title} week table: \"week\" sends a picture of the next seven days and a button to a private web page with "
+                     "dates across the top and each day's projects, tasks and reminders under them; late work is at the top. \"last week\" "
+                     "and \"next week\" work too. The page is for looking: changes are made on WhatsApp. Projects and tasks are the same for "
+                     "the whole team, but reminders appear only to the person who gets them or set them. The link is private, lasts 30 days "
+                     "after it was last sent, and \"new page link\" replaces it. The picture also comes between 6am and 9am to people who "
+                     "wrote to VIVID in the last 24 hours; \"week off\" stops that.")
         lines += [f"- {biz.title}, {t.split(' ', 1)[1]}: {x}" for t, x in site.BUSINESS_FEATURES]
     if calls := site.calls_feature(plans):
         lines.append(f"- {calls[0].split(' ', 1)[1]}: {calls[1]} Standard and the free trial don't include calls. Send \"alerts\" to "

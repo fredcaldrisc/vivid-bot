@@ -251,9 +251,11 @@ unlimited SMS backup{", reminders by phone call" if pre.calls else ""} and the t
 
 TEAM_FEATURES = [      # planning work together: any institution, department or business
     ("📋 Projects on a board", "Every project has three lists: To do, Doing and Done. Move a task with one tap, and the whole team sees where the work stands, all inside WhatsApp."),
+    ("📅 The week in one table", "Send “week” for a private page that opens like a planner: dates across the top, and each day's projects, tasks and reminders under them. Late work stays on top until it's done. Nothing to install, and no password."),
     ("📝 Tasks with everything in them", "“Add task draft the budget to Annual audit for Ama by Friday 5pm.” Each task has a person, a due date, a checklist, comments and an urgent mark. Ama is told, and reminded when it's due."),
     ("📊 Progress at a glance", "Send “progress” to see how far each project is, what's late, and who has too much to do. Send “my tasks” for your own list."),
     ("✅ Follow-up that does itself", "“Remind Kofi to submit the monthly report tomorrow 8am.” Kofi gets it on his own WhatsApp, and you hear when it's done. Send “tasks” to see what's done, due and missed."),
+    ("🌅 Your plan each morning", "Chat with VIVID the day before, and the week's table comes as a picture from 6am. You can also ask “what did we do last week?” or “what happened with the audit?”"),
     ("📢 One person, the team or a group", "Remind one person, everyone at once with “remind staff to…”, or post in your WhatsApp group with one tap."),
     ("🧾 The regular duties", "Weekly reports, meetings, renewals, salaries, tax and pension, set once and repeated."),
     ("👥 One payment, whole team", "Add staff by WhatsApp number. Each one gets VIVID for their own reminders too, at no cost to them."),
@@ -289,7 +291,7 @@ you included.</p>
 <h2>The project tool your staff already know how to use</h2>
 <p>Many institutions ask their staff to learn a separate project app: download it, register, remember another password, and
 open it again and again to see what's there. WhatsApp is already on their phones, and on many office computers. So
-{BOT_NAME} brings the work to them.</p>
+{BOT_NAME} brings the work to them, with one private page that shows the whole week.</p>
 <ul class="cards">
   <li class="card"><h3>📲 Nothing new to install</h3><p>No app, no registration form, no password. Staff join with one tap on WhatsApp.</p></li>
   <li class="card"><h3>🔔 Tasks come to people</h3><p>A new task, a due date or a reminder arrives as a WhatsApp message. Nobody has to open another app to find out.</p></li>
@@ -298,7 +300,7 @@ open it again and again to see what's there. WhatsApp is already on their phones
 
 <h2>Plan and follow up work</h2>
 <ul class="cards">
-{cards(TEAM_FEATURES[:3] + calls + TEAM_FEATURES[3:])}
+{cards(TEAM_FEATURES[:4] + calls + TEAM_FEATURES[4:])}
 </ul>
 
 <h2>Looks like this</h2>
@@ -342,7 +344,7 @@ on those may want to keep them.</p>
 
 <h2>What you see, and what you don't</h2>
 <p>Everyone in the team sees the projects and the tasks on them. You also see the reminders <b>you</b> set for staff and
-whether they're done or missed. You never see a staff member's own reminders,
+whether they're done or missed. The same goes for the week table: your own reminders appear only on your page. You never see a staff member's own reminders,
 notes or voice notes. Everyone chooses to join, and can leave at any time.</p>
 <div class="cta">{_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}</div>"""
     return layout(biz.title, main)

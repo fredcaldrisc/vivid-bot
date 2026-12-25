@@ -134,6 +134,9 @@ class Settings:
 
     # Offer "auto-renew by card" when people pay (Paystack can't auto-charge mobile money).
     auto_renew: bool = field(default_factory=lambda: _bool("AUTO_RENEW", "true"))
+    # Optional: approved template (one body parameter + one quick-reply button) that offers the Business week table
+    # each morning to people who haven't written in 24 hours.
+    week_template: str = field(default_factory=lambda: os.environ.get("WEEK_TEMPLATE", ""))
     public_base_url: str = field(default_factory=lambda: os.environ.get("PUBLIC_BASE_URL", ""))
 
     # SMS fallback (Arkesel)

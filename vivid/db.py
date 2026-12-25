@@ -186,6 +186,9 @@ USER_MIGRATIONS = {"plan": "TEXT",               # standard | premium | business
                    "alert": "TEXT",              # how they usually want reminders: sms | call | NULL (WhatsApp)
                    "no_calls": "INTEGER",        # 1: never ring this phone
                    "brief_date": "TEXT",         # last day a morning brief went out
+                   "page_token": "TEXT", "page_at": "TEXT",       # private Business page: secret in the link, when last sent
+                   "week_off": "INTEGER",        # 1: no week table in the morning
+                   "week_date": "TEXT",          # last day the morning week table went out
                    # Auto-renew by card (vivid/renewals.py); renew_auth is NULL when it's off
                    "renew_auth": "TEXT",         # Paystack's code for the card (useless without the secret key)
                    "renew_email": "TEXT", "renew_card": "TEXT",   # "Visa ending 4081"
@@ -261,7 +264,7 @@ class Database:
 
     def set_user_field(self, phone: str, field: str, value) -> None:
         if field not in ("theme", "personality", "report_week", "ref_code", "referred_by", "ref_rewarded",
-                         "gift_note", "brief", "brief_date", "alert", "no_calls"):
+                         "gift_note", "brief", "brief_date", "alert", "no_calls", "week_off", "week_date"):
             raise ValueError(field)
         self._exec(f"UPDATE users SET {field} = ? WHERE phone = ?", (value, phone))
 
@@ -860,6 +863,29 @@ class Database:
     def find_user_by_ref(self, code: str) -> dict | None:
         row = self._exec("SELECT * FROM users WHERE ref_code = ?", (code.upper(),)).fetchone()
         return dict(row) if row else None
+
+    # ---- the Business week table (week.py) ----
+    def set_page(self, phone: str, token: str, sent_at: datetime) -> None:
+        self._exec("UPDATE users SET page_token = ?, page_at = ? WHERE phone = ?", (token, iso(sent_at), phone))
+
+    def user_by_page(self, token: str) -> dict | None:
+        row = self._exec("SELECT * FROM users WHERE page_token = ?", (token,)).fetchone()
+        return dict(row) if row else None
+
+    def week_people(self, owner_numbers=()) -> list[dict]:
+        """Everyone who may have Business and wants the table each morning."""
+        extra = tuple(owner_numbers)
+        rows = self._exec("SELECT * FROM users WHERE week_off IS NULL AND (plan = 'business' OR phone IN (SELECT member FROM team)"
+                          f" OR phone IN ({', '.join('?' for _ in extra)}))", extra)
+        return [dict(r) for r in rows.fetchall()]
+
+    def week_reminders(self, phone: str, since: datetime, until: datetime) -> list[dict]:
+        """Reminders for this person or set by them, but not those of project tasks (the task itself is shown)."""
+        rows = self._exec("SELECT * FROM reminders WHERE (phone = ? OR from_phone = ?) AND card_id IS NULL"
+                          " AND status NOT IN ('cancelled', 'awaiting_ok') AND due_at < ?"
+                          " AND (due_at >= ? OR (status = 'pending' AND repeat IS NOT NULL)) ORDER BY due_at",
+                          (phone, phone, iso(until), iso(since)))
+        return [dict(r) for r in rows.fetchall()]
 
     def users_with_brief(self) -> list[dict]:
         rows = self._exec("SELECT * FROM users WHERE brief IS NOT NULL").fetchall()

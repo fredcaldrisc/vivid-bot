@@ -184,6 +184,9 @@ your own reminders, notes, voice notes or transcripts. You can leave at any time
 <p>Projects are shared: everyone in the team sees the tasks on them, who has each one, and the comments. If you leave the team,
 what you wrote there stays with it. If you delete your data, your comments are deleted and your name comes off the tasks; if
 the owner deletes theirs, the projects are deleted.</p>
+<p>The week table is a web page with a secret link that we send only to you on WhatsApp. It shows the team's projects and tasks,
+and the reminders that are for you or that you set. Anyone who has the link can see it, so please don't forward it. It stops working 30 days after
+we last sent it, when you leave the team, or when you send <b>new page link</b> to replace it.</p>
 <p>Details a business writes in its reminders and projects, such as a customer's name or what they owe, are kept like any other
 entry. {BOT_NAME} never contacts those customers.</p>
 
