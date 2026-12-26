@@ -3119,7 +3119,7 @@ def test_business_page_shows_desktop_laptop_and_phone(env):
     pictures = set()
     assert "Zoom in" in page and "Zoom out" in page
     for name, (width, height, alt) in site.SCREENS.items():
-        assert f'src="/screens/{name}.webp"' in page and f'href="/screens/{name}.webp"' in page and alt in page
+        assert f'src="/screens/{name}.webp?v=' in page and f'href="/screens/{name}.webp?v=' in page and alt in page
         picture = client.get(f"/screens/{name}.webp")
         assert picture.status_code == 200 and picture.mimetype == "image/webp"
         assert Image.open(io.BytesIO(picture.data)).size == (width, height)

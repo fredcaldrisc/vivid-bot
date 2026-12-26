@@ -292,6 +292,7 @@ SCREENS = {            # pictures of real week pages from three example teams (b
     "laptop": (2360, 1476, "A shop's week on a laptop, in dark colours: customers, deliveries and a new shop opening"),
     "phone": (1170, 2400, "A teacher's week on a phone: Speech Day and mock exams, one day under another"),
 }
+SCREENS_VERSION = "2"      # raise it when the pictures change: browsers keep them for a day
 SCREENS_CSS = """<style>
   .screens { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 30px 34px; align-items: end; margin: 1.2rem 0 1.6rem; }
   .screens figure { margin: 0; } .screens .desktop { grid-column: 1 / -1; }
@@ -376,7 +377,8 @@ def _screens() -> str:
     """How VIVID Business looks on a desktop, a laptop and a phone."""
     def screen(name: str, under: str, title: str, text: str) -> str:
         w, h, alt = SCREENS[name]
-        return (f'<figure class="{name}"><div class="glass"><a href="/screens/{name}.webp" data-title="{title}"><img src="/screens/{name}.webp" '
+        url = f"/screens/{name}.webp?v={SCREENS_VERSION}"
+        return (f'<figure class="{name}"><div class="glass"><a href="{url}" data-title="{title}"><img src="{url}" '
                 f'width="{w}" height="{h}" alt="{alt}" loading="lazy"></a></div>{under}<figcaption><b>{title}</b><br>{text}</figcaption></figure>')
     return f"""{SCREENS_CSS}
 <h2>See it on your desktop, laptop and phone</h2>
