@@ -40,7 +40,7 @@ from .reportcard import Week, render_report_card
 from .themes import THEMES, UNIVERSITIES, find_theme
 from .snooze import parse_snooze
 from .db import Database, iso, parse_iso, utcnow
-from .countries import GHANA, country_of, find_phone
+from .countries import GHANA, country_of, find_phone, not_served
 from .payments import Paystack
 from .renewals import OFF_RE, ON_RE, Renewals
 from .plans import BUSINESS, PREMIUM, STANDARD, build_plans, parse_choice
@@ -282,6 +282,14 @@ class VividBot:
         """Runs a job on another thread, for the same person."""
         return self._pool.submit(copy_context().run, job, *args)
 
+    def refuse_number(self, phone: str, number: str) -> bool:
+        """Tells `phone` when the number they gave is in a country VIVID isn't open in."""
+        if not_served(number):
+            self.say(phone, f"🇬🇭 {BOT_NAME} works with Ghana WhatsApp numbers only. Please send a Ghana number, e.g. "
+                            f"*{self.country.example}*.")
+            return True
+        return False
+
     def _sms_reaches(self, phone: str) -> bool:
         return self.sms.enabled and phone.startswith(self.sms_countries)
 
@@ -322,6 +330,11 @@ class VividBot:
     def handle_message(self, msg: dict, name: str | None = None) -> None:
         phone = msg["from"]
         if not self.db.mark_processed(msg["id"]):
+            return
+        if not_served(phone):       # nothing about them is stored
+            if msg.get("type") != "reaction":
+                self.say(phone, f"🇬🇭 Thanks for writing! {BOT_NAME} works with Ghana WhatsApp numbers (+233) only, so I "
+                                "can't set reminders for this number.")
             return
         if hasattr(self.wa, "show_typing"):
             self.wa.show_typing(msg["id"])  # they see "typing…" straight away
@@ -1930,6 +1943,8 @@ class VividBot:
         number = None
         if found := find_phone(who):
             number, start, end = found
+            if self.refuse_number(phone, number):
+                return True
             who = (who[:start] + who[end:]).strip()
         who, wanted = self.alerts.split(who)
         label = re.sub(r"^(?:the|my|our)\s+", "", who.strip(), flags=re.I).strip() or (number or "")
@@ -2220,6 +2235,8 @@ class VividBot:
             self.say(phone, f"🎁 Send their WhatsApp number, e.g. *gift {self.country.example.split()[1]}*.")
             return
         recipient = found[0]
+        if self.refuse_number(phone, recipient):
+            return
         plan_key = PREMIUM if plan_key == "premium" and self.premium_enabled else STANDARD
         plan = self.plans[plan_key]
         if recipient == phone:

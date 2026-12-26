@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import timedelta
@@ -532,7 +533,7 @@ def test_website_pages_show_price_from_settings_and_whatsapp_link(tmp_path, monk
     client = create_app(settings, bot=bot, run_async=False).test_client()
 
     home = client.get("/").get_data(as_text=True)
-    assert "Nigeria" in home and "GHS 25.50" in home and "GHS 75" in home and "14 days" in home and "31 days" in home
+    assert "Nigeria" not in home and "GHS 25.50" in home and "GHS 75" in home and "14 days" in home and "31 days" in home
     assert "https://wa.me/233201234567?text=" in home
     for link in ("/how-it-works", "/pricing", "/privacy", "/terms", "/data-deletion"):
         assert f'href="{link}"' in home
@@ -2236,10 +2237,52 @@ def test_voice_hint_is_only_sent_for_recordings():
 NAIJA = "2348031234567"
 
 
+@pytest.fixture
+def nigeria(monkeypatch):
+    """Nigeria is closed for now; these tests keep its features working for when it opens again."""
+    monkeypatch.setenv("COUNTRIES", "GH,NG")
+
+
+def test_nigerian_numbers_are_turned_away_while_closed(env, monkeypatch):
+    client, bot, wa = env
+    monkeypatch.delenv("COUNTRIES", raising=False)
+    for msg in (text_msg("hi"), voice_msg(), tap("pay:standard:once")):
+        webhook(client, from_nigeria(msg))
+        assert wa.sent[-1][1] == NAIJA and "Ghana WhatsApp numbers (+233) only" in wa.last_text()
+    assert bot.db.get_user(NAIJA) is None and len(wa.sent) == 3          # one short answer each, nothing kept
+
+    monkeypatch.setattr(bot.payments, "create_checkout", lambda *a, **k: pytest.fail("no payment link"))
+    bot.extend_subscription(PHONE)
+    for text in ("remind Emeka 08031234567 to pay rent 10 January 2030 6pm", "gift 08031234567"):
+        webhook(client, text_msg(text))
+        assert "Ghana WhatsApp numbers only" in wa.last_text() and wa.sent[-1][1] == PHONE
+    assert bot.db.pending_reminders(PHONE) == []
+
+
+def test_business_cannot_add_nigerian_staff_while_closed(env, monkeypatch):
+    monkeypatch.delenv("COUNTRIES", raising=False)
+    client, bot, wa = business(env)
+    webhook(client, text_msg("add staff Emeka 08031234567"))
+    assert "Ghana WhatsApp numbers only" in wa.last_text() and "add staff" not in wa.last_text().lower()
+
+
+def test_website_and_kuu_leave_nigeria_out_while_closed(monkeypatch):
+    from vivid import kuu, pages, site
+    monkeypatch.delenv("COUNTRIES", raising=False)
+    s = Settings(paystack_ng_secret="sk_test_ng")
+    assert s.naira_plans is None
+    for page in (site.home_page(s.plans, True, 7), site.pricing_page(s.plans, True, 7), site.personal_page(s.plans),
+                 site.business_page(s.plans), site.how_it_works_page(7, True), pages.terms_page(), pages.privacy_page()):
+        assert not re.search(r"nigeria|naira|opay|\bajo\b|🇳🇬", page, re.I)
+    facts = kuu.facts(s.plans, True, 7)
+    assert "isn't available in Nigeria" in facts and "naira" not in facts and "+234" not in facts
+
+
 def from_nigeria(msg):
     return {**msg, "from": NAIJA}
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_phone_numbers_of_both_countries():
     from vivid.countries import find_phone
     for text in ("08031234567", "0803 123 4567", "+234 803 123 4567", "2348031234567", "+234 0803-123-4567"):
@@ -2249,6 +2292,7 @@ def test_phone_numbers_of_both_countries():
     assert find_phone("Kofi 12345") is None and find_phone("room 080312345678901") is None
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_nigerian_user_gets_nigerian_time_and_english(env):
     from datetime import datetime, timezone
     client, bot, wa = env
@@ -2280,6 +2324,7 @@ def test_nigerian_user_gets_nigerian_time_and_english(env):
     assert "Emeka 08031234567" in wa.last_text()
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_nigerian_daily_reminder_keeps_its_local_hour_and_brief_comes_at_six(env):
     from datetime import datetime, timezone
     import vivid.bot as module
@@ -2306,6 +2351,7 @@ def test_nigerian_daily_reminder_keeps_its_local_hour_and_brief_comes_at_six(env
         module.utcnow = real
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_nigerian_pays_by_card_only_and_gets_no_sms(env, monkeypatch):
     from types import SimpleNamespace as N
     from vivid import payments
@@ -2335,6 +2381,7 @@ def test_nigerian_pays_by_card_only_and_gets_no_sms(env, monkeypatch):
     assert [p for p, _ in wa.sms.sent] == [NAIJA]
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_nigerian_quick_reminders_and_voice_notes(env):
     from vivid.presets import NIGERIA_PRESETS, PRESETS
     client, bot, wa = env
@@ -2356,6 +2403,7 @@ def test_nigerian_quick_reminders_and_voice_notes(env):
     assert bot.asr.calls == [] and bot.db.get_note(NAIJA, 1)["body"] == "abeg keep this"
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_ghanaian_can_remind_and_gift_a_nigerian(env, monkeypatch):
     client, bot, wa = env
     bot.extend_subscription(PHONE)
@@ -2375,6 +2423,7 @@ def naira(bot):
     bot.naira_plans = build_plans(350000, 800000, 30, 30, currency="NGN")
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_nigerian_pays_in_naira_with_opay(env, monkeypatch):
     from types import SimpleNamespace as N
     from vivid import payments
@@ -2416,6 +2465,7 @@ def test_nigerian_pays_in_naira_with_opay(env, monkeypatch):
     assert "OPay" not in wa.last_text()
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_naira_auto_renew_uses_the_nigerian_business(env, monkeypatch):
     from types import SimpleNamespace as N
     from vivid import payments
@@ -2447,6 +2497,7 @@ def test_naira_auto_renew_uses_the_nigerian_business(env, monkeypatch):
         assert calls[-1][2] == "Bearer sk_test_ng"
 
 
+@pytest.mark.usefixtures("nigeria")
 def test_website_and_kuu_mention_opay_only_when_it_works(monkeypatch):
     from vivid import kuu, pages, site
     for name in ("PAYSTACK_NG_SECRET_KEY", "STANDARD_PRICE_NAIRA", "PREMIUM_PRICE_NAIRA"):

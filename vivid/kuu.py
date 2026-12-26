@@ -14,6 +14,7 @@ from collections.abc import Iterator
 import anthropic
 
 from . import BOT_NAME, PRODUCT_NAME, site
+from .countries import nigeria_open
 from .pages import contact_email
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ def is_twi(text: str) -> bool:
 
 
 RULES = """You are {name}, the friendly assistant on the website of {bot} ({product}), a WhatsApp reminder
-service for Ghana and Nigeria. You are an AI assistant; say so if anyone asks whether you are a person.
+service for {markets}. You are an AI assistant; say so if anyone asks whether you are a person.
 
 Your only job is to answer visitors' questions about {bot}: what it does, how to use it, prices, payment, the
 free trial, privacy and getting help. You cannot set reminders, take payments, look up accounts or change
@@ -64,7 +65,7 @@ How to answer:
 - When someone needs a person (a complaint, a payment problem, a refund, a business or partnership enquiry, or
   anything the facts don't cover), give the email address {email}. WhatsApp is answered by the {bot} bot, not by
   a person, so never say that a team or a person will reply there. Mention the email only when it is needed.
-- Answer in English. Only if they write in Twi, answer in Twi. To Nigerian Pidgin, answer in simple English.
+- Answer in English. Only if they write in Twi, answer in Twi. To Pidgin, answer in simple English.
 - In Twi, write everyday Asante Twi the way people in Ghana really speak and text it: short, simple, correct
   sentences with ɛ and ɔ. Think of what a Ghanaian would say; never translate word for word from English. Keep the
   English words Ghanaians normally use (WhatsApp, reminder, free, email, app, mobile money, plan) and keep things
@@ -143,9 +144,11 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
                    "converts it to naira at its own rate, so never state a naira price. If asked for one, say only their "
                    f"bank can tell them; {BOT_NAME} can't give a naira amount either. The card must be allowed to pay abroad.")
     lines += [
-        f"- {BOT_NAME} is for WhatsApp numbers in Ghana (+233) and Nigeria (+234). Reminders follow the clock of the "
-        "person's own country. It works mainly in English; Twi is also understood in Ghana.",
-        nigeria + " SMS backup is for Ghana numbers only.",
+        *([f"- {BOT_NAME} is for WhatsApp numbers in Ghana (+233) and Nigeria (+234). Reminders follow the clock of the "
+           "person's own country. It works mainly in English; Twi is also understood in Ghana.",
+           nigeria + " SMS backup is for Ghana numbers only."] if nigeria_open() else
+          [f"- {BOT_NAME} is for WhatsApp numbers in Ghana (+233) only, in English and Twi. It isn't available in Nigeria or "
+           "any other country. If asked, say so plainly and don't suggest it will be."]),
         "- In Ghana, payment is by mobile money or card through a secure Paystack link sent on WhatsApp. There is no "
         "contract. When paying, people choose: \"Pay once\" (mobile money or card; the plan simply ends unless they pay "
         "again) or \"Auto-renew\" (the same amount is taken from their card at the end of each period until they stop it).",
@@ -155,7 +158,7 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
         f"- Getting started: message {BOT_NAME} on WhatsApp (+{site.whatsapp_number()}), say hi, then type or record a "
         "reminder such as \"Remind me to call mom at 6:30pm\". No app to install.",
         "- Useful things to send: \"list\", \"done\", \"cancel 3\", \"notes\", \"groups\", \"themes\", \"status\", "
-        "\"help\", \"morning brief\", \"invite\", \"report card\", \"ghana\" or \"nigeria\" (quick reminders).",
+        "\"help\", \"morning brief\", \"invite\", \"report card\", \"ghana\"" + (" or \"nigeria\"" if nigeria_open() else "") + " (quick reminders).",
         f"- Someone reminded by another person accepts once, for free, and can send \"stop others\" to stop.",
         f"- {BOT_NAME} can't be added to an existing WhatsApp group. For those, the organiser gets the reminder with a "
         "link and posts it in the group with one tap.",
@@ -177,7 +180,8 @@ class Kuu:
                  twi_model: str = "claude-opus-5-5",
                  daily_limit: int = 500, twi_daily_limit: int = 100, per_visitor: int = 15, client: anthropic.Anthropic | None = None,
                  naira_plans: dict | None = None):
-        self.system = RULES.format(name=NAME, bot=BOT_NAME, product=PRODUCT_NAME, number=site.whatsapp_number(),
+        self.system = RULES.format(markets="Ghana and Nigeria" if nigeria_open() else "Ghana", name=NAME,
+                                   bot=BOT_NAME, product=PRODUCT_NAME, number=site.whatsapp_number(),
                                    email=contact_email(),
                                    facts=facts(plans, premium_enabled, trial_days, naira_plans))
         self.model = model

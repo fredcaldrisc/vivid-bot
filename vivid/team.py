@@ -182,6 +182,8 @@ class Team:
             say(phone, f"📱 Send their name and WhatsApp number, e.g. *add staff {example}*.")
             return True
         number, start, end = found
+        if self.bot.refuse_number(phone, number):
+            return True
         label = " ".join((who[:start] + who[end:]).replace(",", " ").split())[:30]
         if number == phone:
             say(phone, "That's your own number. You're already counted in the team. 🙂")

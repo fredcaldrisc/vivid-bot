@@ -5,6 +5,7 @@ import os
 from html import escape
 
 from . import BOT_NAME, PRODUCT_NAME, chat_widget
+from .countries import nigeria_open
 
 UPDATED = "25 December 2026"
 DEFAULT_CONTACT_EMAIL = "vividreminders@gmail.com"
@@ -121,10 +122,10 @@ def layout(title: str, main: str, hero: str = "") -> str:
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)} · {BOT_NAME}</title>
-<meta name="description" content="{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note. For Ghana and Nigeria.">
+<meta name="description" content="{BOT_NAME} reminds you on WhatsApp at exactly the right time, by text or voice note. {_where()}">
 <link rel="icon" type="image/png" href="/logo-64.png">
 <meta property="og:title" content="{BOT_NAME} · {PRODUCT_NAME}">
-<meta property="og:description" content="WhatsApp reminders by text or voice note, for Ghana and Nigeria.">
+<meta property="og:description" content="WhatsApp reminders by text or voice note. {_where()}">
 <meta property="og:image" content="{escape(_base_url())}/logo-256.png">
 <style>{CSS}{chat_widget.CSS if show_chat else ""}</style></head><body>
 <header class="top"><div class="wrap">
@@ -230,9 +231,13 @@ used once per number.</p>
 """)
 
 
+def _where() -> str:
+    return "For Ghana and Nigeria." if nigeria_open() else "Made in Ghana."
+
+
 def terms_page(naira: bool = False) -> str:
     prices = "in Ghana cedis (GHS), or in naira (₦) for Nigerian numbers" if naira else "in Ghana cedis (GHS)"
-    example = "" if naira else ", such as Nigeria"
+    example = "" if naira or not nigeria_open() else ", such as Nigeria"
     return _page("Terms of service", f"""
 <p>By using {BOT_NAME} you agree to these terms.</p>
 <h2>The service</h2>

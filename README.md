@@ -131,6 +131,9 @@ Any Python host with a **persistent disk** (Render with a disk, Railway volume, 
 
 ## Ghana and Nigeria
 
+**Nigeria is switched off** (December 2026): +234 numbers get a short reply saying VIVID works with Ghana numbers, and can't
+be added, invited or gifted. Set `COUNTRIES=GH,NG` on Render to bring back everything below, the website wording included.
+
 The country comes from the WhatsApp number (`vivid/countries.py`): +234 is Nigeria, anything else Ghana.
 
 | | Ghana | Nigeria |

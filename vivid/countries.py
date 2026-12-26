@@ -2,8 +2,11 @@
 
 It decides their clock (Nigeria is an hour ahead of Ghana), how they can pay, whether SMS backup is offered,
 the quick reminders they see, and the examples in VIVID's messages. Any other number is treated as Ghana.
+
+VIVID is open in Ghana only. Set COUNTRIES=GH,NG to open Nigeria again: everything for it is still here.
 """
 
+import os
 import re
 from dataclasses import dataclass
 
@@ -28,6 +31,15 @@ NIGERIA = Country("NG", "234", "🇳🇬", "Africa/Lagos", "English", False, "ca
 
 NG_RE = re.compile(r"(?<!\d)(?:\+?234[\s-]?0?|0)([789](?:[\s-]?\d){9})(?!\d)")
 GH_RE = re.compile(r"(?<!\d)(?:\+?233[\s-]?0?|0)(\d(?:[\s-]?\d){8})(?!\d)")
+
+
+def nigeria_open() -> bool:
+    return "NG" in {c.strip().upper() for c in os.environ.get("COUNTRIES", "GH").split(",")}
+
+
+def not_served(phone: str | None) -> bool:
+    """A number in a country VIVID isn't open in."""
+    return (phone or "").startswith(NIGERIA.prefix) and not nigeria_open()
 
 
 def country_of(phone: str | None) -> Country:

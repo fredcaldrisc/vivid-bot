@@ -119,10 +119,11 @@ class Settings:
 
     @property
     def naira_plans(self):
-        """The plans in naira, or None while Nigerians still pay in cedis."""
+        """The plans in naira, or None while Nigeria is closed or Nigerians pay in cedis."""
+        from .countries import nigeria_open
         from .plans import build_plans
 
-        if not self.paystack_ng_secret:
+        if not self.paystack_ng_secret or not nigeria_open():
             return None
         return build_plans(self.standard_price_naira * 100, self.premium_price_naira * 100,
                            self.standard_days, self.premium_days, self.premium_sms_backups,
