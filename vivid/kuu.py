@@ -103,8 +103,10 @@ def facts(plans: dict, premium_enabled: bool, trial_days: int, naira_plans: dict
                      f"up to {biz.people}. Each department or unit takes its own, and its head subscribes and adds the staff. Teams don't "
                      "see each other's projects, and a person can be in only one team. There is no single plan or dashboard for a "
                      "whole institution. Staff need no new app, registration or password.")
-        lines.append(f"- Asana or Trello: for boards, assigned tasks, due dates, checklists and comments, {biz.title} does that inside "
-                     f"WhatsApp. {BOT_NAME} is separate from those companies.")
+        lines.append(f"- Moving to {biz.title} from another platform: there is no account to create, no password and no login. Boards, "
+                     "tasks, reminders, the week table and progress are ready to use inside WhatsApp. Start with today's project: name "
+                     "it, add its tasks and invite the staff, who join with one tap. Work isn't imported from the old platform. Talk "
+                     "about what VIVID does, and don't compare it with or criticise other companies' products.")
         lines.append(f"- {biz.title} projects are run from WhatsApp (there is no separate app): \"new project "
                      "Shop opening\" makes one; \"add task buy paint to Shop opening for Ama by Friday 5pm\" adds a task and gives "
                      "it a number such as T4; \"projects\" lists the boards and \"board Shop opening\" shows one. Then \"T4 doing\", "

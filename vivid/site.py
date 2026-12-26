@@ -297,15 +297,21 @@ and for businesses of every size. <b>{biz.price_text}</b> for {biz.days} days co
 you included.</p>
 {_wa_button(f"Get {biz.title} on WhatsApp", biz.title)}
 
-<h2>The project tool your staff already know how to use</h2>
-<p>Many institutions ask their staff to learn a separate project app: download it, register, remember another password, and
-open it again and again to see what's there. WhatsApp is already on their phones, and on many office computers. So
-{BOT_NAME} brings the work to them, with one private page that shows the whole week.</p>
+<h2>Open WhatsApp. Your team is ready to work.</h2>
+<p><b>No account to create. No password to remember. No login.</b> Your projects, tasks, deadlines and follow-up are ready
+inside the app your staff already use every day. Send a message, and the work begins.</p>
 <ul class="cards">
-  <li class="card"><h3>📲 Nothing new to install</h3><p>No app, no registration form, no password. Staff join with one tap on WhatsApp.</p></li>
-  <li class="card"><h3>🔔 Tasks come to people</h3><p>A new task, a due date or a reminder arrives as a WhatsApp message. Nobody has to open another app to find out.</p></li>
-  <li class="card"><h3>💬 Plain words</h3><p>Type or say what you need: “T4 done”, “my tasks”, “board Annual audit”.</p></li>
+  <li class="card"><h3>📋 “new project Annual audit”</h3><p>Your board is ready, with To do, Doing and Done already set up.</p></li>
+  <li class="card"><h3>📝 “add task draft the budget to Annual audit for Ama by Friday 5pm”</h3><p>Ama is told, and reminded when it's due.</p></li>
+  <li class="card"><h3>📢 “remind staff to submit their reports tomorrow 8am”</h3><p>Everyone on the team gets it on their own WhatsApp.</p></li>
+  <li class="card"><h3>📅 “week”</h3><p>The whole week in one table: projects, tasks and reminders under each day.</p></li>
+  <li class="card"><h3>📊 “progress”</h3><p>How far each project is, what's late and who has too much to do.</p></li>
+  <li class="card"><h3>🎙️ Or just say it</h3><p>Send a voice note, and VIVID turns your words into a reminder.</p></li>
 </ul>
+<h3>Moving from another platform?</h3>
+<p>Start with the project you're working on today. Name it, add its tasks and invite your staff. Each person joins with one tap,
+with nothing to install and no new system to learn. From then on the work comes to them as WhatsApp messages, and {BOT_NAME}
+reminds each person when their task is due.</p>
 
 <h2>Plan and follow up work</h2>
 <ul class="cards">
@@ -338,10 +344,6 @@ open it again and again to see what's there. WhatsApp is already on their phones
 <p>Everyone pays the same price and gets the same tools, whatever their size. One subscription is one team of up to {biz.people}
 people, so each department or unit takes its own: its head subscribes and adds the staff. Each team sees only its own projects,
 and a person can be in one team at a time.</p>
-<h3>Do we still need Asana or Trello?</h3>
-<p>If your team uses them for boards, assigned tasks, due dates, checklists and comments, {BOT_NAME} Business does that inside WhatsApp.
-It has no file attachments, timeline charts or custom lists, and doesn't connect to those apps, so a team that depends
-on those may want to keep them.</p>
 
 <h2>Start in three steps</h2>
 <ol class="steps">

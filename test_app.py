@@ -3099,11 +3099,13 @@ def test_business_speaks_to_institutions_as_well(env):
     page = lambda path: client.get(path).get_data(as_text=True)
     biz = page("/business")
     assert "Corporate institutions" in biz and "Small and growing businesses" in biz and "Customer callbacks" in biz
-    assert "one team of up to 5 people" in " ".join(biz.split()) and "Do we still need Asana or Trello?" in biz
+    assert "one team of up to 5 people" in " ".join(biz.split()) and "No password to remember. No login." in biz
+    assert "Moving from another platform?" in biz and not re.search("asana|trello", biz, re.I)
     assert "already on WhatsApp" in page("/") and "corporate institutions" in page("/pricing")
     assert "For small businesses" not in page("/") + biz + page("/pricing")
     s = Settings(run_scheduler=False)
     assert "Each department or unit takes its own" in kuu.facts(s.plans, False, 7)
+    assert not re.search("asana|trello", kuu.facts(s.plans, False, 7), re.I)
     webhook(client, text_msg("business"))
     assert "office, department or business" in wa.last_text() and len(wa.last_text()) <= 1024
 
