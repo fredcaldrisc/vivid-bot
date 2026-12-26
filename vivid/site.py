@@ -287,10 +287,10 @@ def calls_feature(plans: dict) -> tuple[str, str] | None:
             f"and reads it to you. In Ghana, every 30 days: {', '.join(who)}. If you miss the call, VIVID rings once more.")
 
 
-SCREENS = {            # pictures of the real week page with example work: width, height, what they show
-    "desktop": (1456, 819, "The week table on a desktop: seven days side by side, late work on top and project progress below"),
-    "laptop": (1000, 625, "The same week table on a laptop, with every day still side by side"),
-    "phone": (560, 1149, "The same week on a phone: the days one under another, with today marked"),
+SCREENS = {            # pictures of real week pages from three example teams (brand/screens/make.py): width, height, what they show
+    "desktop": (2720, 1700, "A finance office's week on a desktop: late work on top, seven days side by side, and three projects below"),
+    "laptop": (2360, 1476, "A shop's week on a laptop, in dark colours: customers, deliveries and a new shop opening"),
+    "phone": (1170, 2400, "A teacher's week on a phone: Speech Day and mock exams, one day under another"),
 }
 SCREENS_CSS = """<style>
   .screens { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 30px 34px; align-items: end; margin: 1.2rem 0 1.6rem; }
@@ -304,26 +304,90 @@ SCREENS_CSS = """<style>
   .screens .laptop .glass { margin: 0 6%; border-radius: 12px 12px 0 0; padding: 8px 8px 10px; }
   .screens .base { height: 13px; background: #4a4a55; border-radius: 3px 3px 14px 14px; }
   .screens .phone .glass { padding: 9px; border-radius: 28px; } .screens .phone .glass img { border-radius: 20px; }
+  .screens a { display: block; position: relative; cursor: zoom-in; }
+  .screens a::after { content: "🔍 Zoom"; position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px;
+                      background: rgba(0, 0, 0, .78); color: #fff; font-size: .8rem; }
+  .screens a:focus-visible { outline: 3px solid #8b3dff; outline-offset: 3px; }
+  .viewer { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+            background: #0b0b0d; color: #fff; }
+  .viewer[open] { display: flex; flex-direction: column; } .viewer::backdrop { background: #000; }
+  .viewer .tools { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #1b1b20; }
+  .viewer .tools b { flex: 1; min-width: 0; } .viewer output { min-width: 3.6em; text-align: center; }
+  .viewer button { min-width: 44px; height: 44px; padding: 0 12px; border: 1px solid #4a4a55; border-radius: 10px; background: #2a2a31;
+                   color: #fff; font: inherit; font-size: 1.05rem; cursor: pointer; }
+  .viewer button:disabled { opacity: .4; cursor: default; }
+  .viewer .view { flex: 1; overflow: auto; display: flex; cursor: grab; } .viewer .view.moving { cursor: grabbing; }
+  .viewer .view img { display: block; flex: none; margin: auto; height: auto; max-width: none; user-select: none; }
   @media (max-width: 619px) { .screens { grid-template-columns: minmax(0, 1fr); gap: 26px; }
     .screens .phone { width: 230px; margin: 0 auto; } .screens .glass { padding: 6px; } .screens .stand { height: 22px; width: 70px; } }
 </style>"""
+# Without JavaScript the link simply opens the picture, which the browser can zoom by itself.
+SCREENS_VIEWER = """<dialog class="viewer" aria-label="Picture, larger">
+  <div class="tools"><b></b><button type="button" data-zoom="-1" aria-label="Zoom out">−</button><output>100%</output>
+  <button type="button" data-zoom="1" aria-label="Zoom in">+</button><button type="button" data-close>Close</button></div>
+  <div class="view" tabindex="0"><img alt="" draggable="false"></div>
+</dialog>
+<script>
+(() => {
+  const box = document.querySelector(".viewer"), view = box.querySelector(".view"), img = view.querySelector("img");
+  const shown = box.querySelector("output"), [out, into] = box.querySelectorAll("[data-zoom]"), MAX = 6;
+  let zoom = 1, fit = 1, hold = null, pinch = null;
+  if (!box.showModal) return;
+  const measure = () => { fit = Math.min(view.clientWidth / img.getAttribute("width"), view.clientHeight / img.getAttribute("height")); };
+  function set(next, x = view.clientWidth / 2, y = view.clientHeight / 2) {      // keeps the point under the finger or pointer in place
+    const frame = view.getBoundingClientRect(), before = img.getBoundingClientRect();
+    const px = (frame.left + x - before.left) / before.width, py = (frame.top + y - before.top) / before.height;
+    zoom = Math.min(MAX, Math.max(1, next));
+    img.style.width = Math.floor(img.getAttribute("width") * fit * zoom) + "px";
+    const after = img.getBoundingClientRect();
+    if (before.width) { view.scrollLeft += after.left + px * after.width - frame.left - x; view.scrollTop += after.top + py * after.height - frame.top - y; }
+    shown.textContent = Math.round(zoom * 100) + "%"; out.disabled = zoom <= 1; into.disabled = zoom >= MAX;
+  }
+  document.querySelectorAll(".screens a").forEach(a => a.addEventListener("click", e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const small = a.querySelector("img");
+    for (const name of ["width", "height", "alt", "src"]) img.setAttribute(name, small.getAttribute(name));
+    box.querySelector("b").textContent = a.dataset.title;
+    document.documentElement.style.overflow = "hidden";
+    box.showModal(); measure(); set(1);
+  }));
+  box.addEventListener("close", () => { document.documentElement.style.overflow = ""; });
+  box.querySelector("[data-close]").addEventListener("click", () => box.close());
+  out.addEventListener("click", () => set(zoom / 1.5)); into.addEventListener("click", () => set(zoom * 1.5));
+  addEventListener("resize", () => { if (box.open) { measure(); set(zoom); } });
+  box.addEventListener("keydown", e => { if (e.key === "+" || e.key === "=") set(zoom * 1.5); else if (e.key === "-") set(zoom / 1.5); });
+  const at = (x, y) => { const f = view.getBoundingClientRect(); return [x - f.left, y - f.top]; };
+  view.addEventListener("wheel", e => { e.preventDefault(); set(zoom * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300), ...at(e.clientX, e.clientY)); }, {passive: false});
+  view.addEventListener("dblclick", e => set(zoom > 1 ? 1 : 2.5, ...at(e.clientX, e.clientY)));
+  view.addEventListener("mousedown", e => { hold = [e.clientX + view.scrollLeft, e.clientY + view.scrollTop]; view.classList.add("moving"); e.preventDefault(); });
+  addEventListener("mousemove", e => { if (hold) { view.scrollLeft = hold[0] - e.clientX; view.scrollTop = hold[1] - e.clientY; } });
+  addEventListener("mouseup", () => { hold = null; view.classList.remove("moving"); });
+  const apart = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  view.addEventListener("touchstart", e => { if (e.touches.length === 2) pinch = [apart(e.touches), zoom]; }, {passive: true});
+  view.addEventListener("touchmove", e => { if (!pinch || e.touches.length !== 2) return; e.preventDefault(); const t = e.touches;
+    set(pinch[1] * apart(t) / pinch[0], ...at((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2)); }, {passive: false});
+  view.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; });
+})();
+</script>"""
 
 
 def _screens() -> str:
     """How VIVID Business looks on a desktop, a laptop and a phone."""
     def screen(name: str, under: str, title: str, text: str) -> str:
         w, h, alt = SCREENS[name]
-        return (f'<figure class="{name}"><div class="glass"><img src="/screens/{name}.webp" width="{w}" height="{h}" alt="{alt}" '
-                f'loading="lazy"></div>{under}<figcaption><b>{title}</b><br>{text}</figcaption></figure>')
+        return (f'<figure class="{name}"><div class="glass"><a href="/screens/{name}.webp" data-title="{title}"><img src="/screens/{name}.webp" '
+                f'width="{w}" height="{h}" alt="{alt}" loading="lazy"></a></div>{under}<figcaption><b>{title}</b><br>{text}</figcaption></figure>')
     return f"""{SCREENS_CSS}
 <h2>See it on your desktop, laptop and phone</h2>
-<p>Send “week” to {BOT_NAME} and tap the button. Your team's week opens on the screen in front of you, and arranges itself to fit.</p>
+<p>Three teams, three kinds of work, one simple message: “week”. Tap any screen to look closer, then zoom in and out.</p>
 <div class="screens">
-{screen("desktop", '<div class="stand"></div><div class="foot"></div>', "Desktop", "The whole week side by side, late work first, and how far each project is.")}
-{screen("laptop", '<div class="base"></div>', "Laptop", "The same full table, wherever you work.")}
-{screen("phone", "", "Phone", "One day under another, easy to scroll.")}
+{screen("desktop", '<div class="stand"></div><div class="foot"></div>', "Finance office, on a desktop", "The audit, the budget and payroll, with late work on top.")}
+{screen("laptop", '<div class="base"></div>', "Shop owner, on a laptop", "Customers, deliveries and a new shop opening.")}
+{screen("phone", "", "Teacher, on a phone", "Speech Day, mock exams and personal reminders.")}
 </div>
-<p class="muted">These are pictures of the real page, with example work.</p>"""
+<p class="muted">Real {BOT_NAME} pages, made from example messages. The names and work are examples.</p>
+{SCREENS_VIEWER}"""
 
 
 def business_page(plans: dict) -> str:
