@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import io
 import re
 import subprocess
 import sys
@@ -3108,6 +3109,19 @@ def test_business_speaks_to_institutions_as_well(env):
     assert not re.search("asana|trello", kuu.facts(s.plans, False, 7), re.I)
     webhook(client, text_msg("business"))
     assert "office, department or business" in wa.last_text() and len(wa.last_text()) <= 1024
+
+
+def test_business_page_shows_desktop_laptop_and_phone(env):
+    from PIL import Image
+    from vivid import site
+    client, bot, wa = env
+    page = client.get("/business").get_data(as_text=True)
+    for name, (width, height, alt) in site.SCREENS.items():
+        assert f'src="/screens/{name}.webp"' in page and alt in page
+        picture = client.get(f"/screens/{name}.webp")
+        assert picture.status_code == 200 and picture.mimetype == "image/webp"
+        assert Image.open(io.BytesIO(picture.data)).size == (width, height)
+    assert client.get("/screens/other.webp").status_code == 404
 
 
 def test_importing_the_server_starts_nothing_until_the_worker_does():

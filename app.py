@@ -185,6 +185,13 @@ def create_app(settings: Settings | None = None, bot: VividBot | None = None, ru
     def kuu_picture():
         return send_from_directory(BRAND_DIR, request.path.lstrip("/"), mimetype="image/jpeg", max_age=24 * 3600)
 
+    @app.get("/screens/<name>.webp")
+    def screen_picture(name: str):
+        """The week page on a desktop, laptop and phone, for the VIVID Business page (brand/screens/make.py)."""
+        if name not in site.SCREENS:
+            abort(404)
+        return send_from_directory(BRAND_DIR / "screens", f"{name}.webp", mimetype="image/webp", max_age=24 * 3600)
+
     @app.post("/kuu/ask")
     def ask_kuu():
         """One question for the website chatbot. Nothing people type here is saved or logged."""

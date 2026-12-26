@@ -287,6 +287,45 @@ def calls_feature(plans: dict) -> tuple[str, str] | None:
             f"and reads it to you. In Ghana, every 30 days: {', '.join(who)}. If you miss the call, VIVID rings once more.")
 
 
+SCREENS = {            # pictures of the real week page with example work: width, height, what they show
+    "desktop": (1456, 819, "The week table on a desktop: seven days side by side, late work on top and project progress below"),
+    "laptop": (1000, 625, "The same week table on a laptop, with every day still side by side"),
+    "phone": (560, 1149, "The same week on a phone: the days one under another, with today marked"),
+}
+SCREENS_CSS = """<style>
+  .screens { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 30px 34px; align-items: end; margin: 1.2rem 0 1.6rem; }
+  .screens figure { margin: 0; } .screens .desktop { grid-column: 1 / -1; }
+  .screens img { display: block; width: 100%; height: auto; }
+  .screens figcaption { text-align: center; margin-top: 12px; color: var(--muted); font-size: .95rem; }
+  .screens .glass { background: #1b1b20; border: 1px solid #4a4a55; padding: 10px; border-radius: 14px; }
+  .screens .glass img { border-radius: 5px; }
+  .screens .stand { width: 110px; height: 34px; margin: 0 auto; background: #34343c; }
+  .screens .foot { width: 230px; max-width: 60%; height: 9px; margin: 0 auto; background: #4a4a55; border-radius: 9px 9px 3px 3px; }
+  .screens .laptop .glass { margin: 0 6%; border-radius: 12px 12px 0 0; padding: 8px 8px 10px; }
+  .screens .base { height: 13px; background: #4a4a55; border-radius: 3px 3px 14px 14px; }
+  .screens .phone .glass { padding: 9px; border-radius: 28px; } .screens .phone .glass img { border-radius: 20px; }
+  @media (max-width: 619px) { .screens { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+    .screens .phone { width: 230px; margin: 0 auto; } .screens .glass { padding: 6px; } .screens .stand { height: 22px; width: 70px; } }
+</style>"""
+
+
+def _screens() -> str:
+    """How VIVID Business looks on a desktop, a laptop and a phone."""
+    def screen(name: str, under: str, title: str, text: str) -> str:
+        w, h, alt = SCREENS[name]
+        return (f'<figure class="{name}"><div class="glass"><img src="/screens/{name}.webp" width="{w}" height="{h}" alt="{alt}" '
+                f'loading="lazy"></div>{under}<figcaption><b>{title}</b><br>{text}</figcaption></figure>')
+    return f"""{SCREENS_CSS}
+<h2>See it on your desktop, laptop and phone</h2>
+<p>Send “week” to {BOT_NAME} and tap the button. Your team's week opens on the screen in front of you, and arranges itself to fit.</p>
+<div class="screens">
+{screen("desktop", '<div class="stand"></div><div class="foot"></div>', "Desktop", "The whole week side by side, late work first, and how far each project is.")}
+{screen("laptop", '<div class="base"></div>', "Laptop", "The same full table, wherever you work.")}
+{screen("phone", "", "Phone", "One day under another, easy to scroll.")}
+</div>
+<p class="muted">These are pictures of the real page, with example work.</p>"""
+
+
 def business_page(plans: dict) -> str:
     biz = plans["business"]
     calls = [calls_feature(plans)] if biz.calls else []
@@ -308,7 +347,9 @@ inside the app your staff already use every day. Send a message, and the work be
   <li class="card"><h3>📊 “progress”</h3><p>How far each project is, what's late and who has too much to do.</p></li>
   <li class="card"><h3>🎙️ Or just say it</h3><p>Send a voice note, and VIVID turns your words into a reminder.</p></li>
 </ul>
-<h3>Moving from another platform?</h3>
+{_screens()}
+
+<h2>Moving from another platform?</h2>
 <p>Start with the project you're working on today. Name it, add its tasks and invite your staff. Each person joins with one tap,
 with nothing to install and no new system to learn. From then on the work comes to them as WhatsApp messages, and {BOT_NAME}
 reminds each person when their task is due.</p>
