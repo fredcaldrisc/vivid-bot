@@ -79,7 +79,7 @@ class Settings:
     business_price_pesewas: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PRICE_PESEWAS", "15000")))
     business_price_naira: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PRICE_NAIRA", "17500")))
     business_days: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_DAYS", "30")))
-    business_people: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PEOPLE", "10")))
+    business_people: int = field(default_factory=lambda: int(os.environ.get("BUSINESS_PEOPLE", "5")))
     # Launch with Standard only; set PREMIUM_ENABLED=true when Premium is ready to sell.
     premium_enabled: bool = field(default_factory=lambda: _bool("PREMIUM_ENABLED", "false"))
     # Free trial for every new number (once per number). 0 turns it off.

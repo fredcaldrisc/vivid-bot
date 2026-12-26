@@ -2539,7 +2539,7 @@ def test_business_is_offered_and_bought(env, monkeypatch):
     bot.trial_days = 0
     webhook(client, text_msg("hi"))
     menu = wa.last_text()
-    assert "VIVID Personal" in menu and "VIVID Business*: GHS 150 for 30 days, up to 10 people" in menu
+    assert "VIVID Personal" in menu and "VIVID Business*: GHS 150 for 30 days, up to 5 people" in menu
     webhook(client, text_msg("business"))                        # works before subscribing
     assert "Customer callbacks" in wa.last_text() and wa.sent[-1][3] == [("buy:business", "🏢 Get Business")]
     webhook(client, tap("buy:business"))
@@ -2548,7 +2548,7 @@ def test_business_is_offered_and_bought(env, monkeypatch):
     assert bot.confirm_payment("biz-1")
     assert "VIVID Business* is active" in wa.last_text() and "add staff" in wa.last_text()
     webhook(client, text_msg("status"))
-    assert "Your *Business* subscription" in wa.last_text() and "Team: 1 of 10" in wa.last_text()
+    assert "Your *Business* subscription" in wa.last_text() and "Team: 1 of 5 people" in wa.last_text()
     webhook(client, tap("pay:standard:once"))                    # Personal would cut off the team
     assert "switch to VIVID Personal when it ends" in wa.last_text() and len(orders) == 1
 
@@ -2584,13 +2584,13 @@ def test_staff_join_free_and_lose_access_when_the_plan_ends(env):
 
 def test_team_size_names_and_removal(env):
     client, bot, wa = business(env)
-    for i in range(8):
+    for i in range(3):
         webhook(client, text_msg(f"add staff Worker{i} 02455500{i:02d}"))
-    assert len(bot.db.team_invites(PHONE)) == 8                   # 1 owner + Ama + 8 = 10
+    assert len(bot.db.team_invites(PHONE)) == 3                   # 1 owner + Ama + 3 = 5
     webhook(client, text_msg("add staff Extra 0245559999"))
-    assert "team is full" in wa.last_text() and len(bot.db.team_invites(PHONE)) == 8
+    assert "team is full" in wa.last_text() and len(bot.db.team_invites(PHONE)) == 3
     webhook(client, text_msg("add staff Worker0 0245550000"))     # asked again: the same place, not a new one
-    assert len(bot.db.team_invites(PHONE)) == 8
+    assert len(bot.db.team_invites(PHONE)) == 3
     webhook(client, text_msg("remove staff worker1"))
     webhook(client, text_msg("add staff ama 0245558888"))
     assert "already use the name" in wa.last_text()
@@ -2690,7 +2690,7 @@ def test_website_shows_two_products_and_business_can_be_hidden(env, tmp_path, mo
     page = lambda c, path: c.get(path).get_data(as_text=True)
     home, pricing, biz = page(client, "/"), page(client, "/pricing"), page(client, "/business")
     assert "VIVID Personal" in home and "VIVID Business" in home and 'href="/business"' in home
-    assert "GHS 150</p>" in pricing and "GHS 30</p>" in pricing and "up to 10 people" in pricing
+    assert "GHS 150</p>" in pricing and "GHS 30</p>" in pricing and "up to 5 people" in pricing
     assert "Customer callbacks" in biz and "text=VIVID%20Business" in biz and "never see a staff" in biz
     assert "Teams on VIVID Business" in page(client, "/privacy")
     from vivid import kuu, pages
@@ -3099,7 +3099,7 @@ def test_business_speaks_to_institutions_as_well(env):
     page = lambda path: client.get(path).get_data(as_text=True)
     biz = page("/business")
     assert "Corporate institutions" in biz and "Small and growing businesses" in biz and "Customer callbacks" in biz
-    assert "one team of up to 10" in " ".join(biz.split()) and "Do we still need Asana or Trello?" in biz
+    assert "one team of up to 5 people" in " ".join(biz.split()) and "Do we still need Asana or Trello?" in biz
     assert "already on WhatsApp" in page("/") and "corporate institutions" in page("/pricing")
     assert "For small businesses" not in page("/") + biz + page("/pricing")
     s = Settings(run_scheduler=False)

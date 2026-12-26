@@ -7,7 +7,7 @@ Standard: WhatsApp reminders that repeat until you tap Done (default GHS 30 for 
           up to 5 SMS backups per reminder when WhatsApp can't reach your phone.
 Premium:  everything in Standard for longer (default GHS 70 for 30 days), unlimited SMS backup
           and the transcriber.
-Business: everything in Standard for up to 10 people (default GHS 150 for 30 days), plus customer
+Business: everything in Standard for up to 5 people (default GHS 150 for 30 days), plus customer
           callbacks, payments owed, deliveries, orders and staff tasks.
 
 Prices are in pesewas (3000 = GHS 30) and come from settings, so they can be
@@ -95,7 +95,7 @@ class Plan:
 def build_plans(standard_pesewas: int, premium_pesewas: int, standard_days: int, premium_days: int,
                 premium_sms: int | None = None, standard_sms: int | None = 5,
                 currency: str = "GHS", business_pesewas: int | None = 15000, business_days: int = 30,
-                business_people: int = 10, premium_calls: int = 0,
+                business_people: int = 5, premium_calls: int = 0,
                 business_calls: int = 0) -> dict[str, Plan]:
     """`business_pesewas` None: VIVID Business isn't sold or mentioned."""
     plans = {
